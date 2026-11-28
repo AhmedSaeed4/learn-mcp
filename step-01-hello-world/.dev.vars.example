@@ -1,0 +1,2 @@
+# Step 01 does not use any secret keys or passwords yet.
+# Copy this file to .dev.vars in later steps when secrets are added (never commit .dev.vars).
