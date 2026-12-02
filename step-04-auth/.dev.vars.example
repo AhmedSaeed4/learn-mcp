@@ -1,0 +1,8 @@
+# Copy this file to .dev.vars for local development (never commit .dev.vars).
+# Generate a random 32+ character secret, e.g.:
+#   node -e "console.log(crypto.randomBytes(32).toString('hex'))"
+BETTER_AUTH_SECRET=replace-with-a-random-32-plus-character-secret-value
+
+# Optional local base URL override (defaults to the incoming request origin when unset locally).
+# Pin this in production with `wrangler secret put BETTER_AUTH_URL`.
+BETTER_AUTH_URL=http://localhost:8787
