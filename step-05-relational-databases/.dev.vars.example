@@ -1,0 +1,13 @@
+# Copy this file to .dev.vars for local development (never commit .dev.vars).
+# Generate a random 32+ character secret, e.g.:
+#   node -e "console.log(crypto.randomBytes(32).toString('hex'))"
+BETTER_AUTH_SECRET=replace-with-a-random-32-plus-character-secret-value
+
+# Optional local base URL override (defaults to the incoming request origin when unset locally).
+# Pin this in production with `wrangler secret put BETTER_AUTH_URL`.
+BETTER_AUTH_URL=http://localhost:8787
+
+# Neon Postgres connection string for local dev (point ONLY to your `dev` branch).
+# Set production with `wrangler secret put DATABASE_URL` (pointing to your `step-05` branch).
+# For Vitest runs against the separate `test` branch, put TEST_DATABASE_URL in `.dev.vars.test` (also git-ignored).
+DATABASE_URL=postgresql://USER:PASSWORD@HOST/neondb?sslmode=verify-full
