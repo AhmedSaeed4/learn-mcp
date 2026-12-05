@@ -1,0 +1,25 @@
+# Copy this file to .dev.vars for local development (never commit .dev.vars).
+# Generate a random 32+ character secret, e.g.:
+#   node -e "console.log(crypto.randomBytes(32).toString('hex'))"
+BETTER_AUTH_SECRET=replace-with-a-random-32-plus-character-secret-value
+
+# Optional local base URL override (defaults to the incoming request origin when unset locally).
+# Pin this in production with `wrangler secret put BETTER_AUTH_URL`.
+BETTER_AUTH_URL=http://localhost:8787
+
+# Local Hyperdrive connection strings for `npm run dev` (point ONLY to your `dev` Neon branch
+# using the direct non-pooler host and the least-privilege `stockroom_app` NOBYPASSRLS role).
+# Never put these in wrangler.jsonc and never upload raw database secrets to the deployed Worker.
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgresql://stockroom_app:PASSWORD@DIRECT_DEV_HOST/neondb?sslmode=verify-full
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ENTERPRISE=postgresql://stockroom_app:PASSWORD@DIRECT_DEV_HOST/stockroom_enterprise?sslmode=verify-full
+
+# Keep dev branch owner connection strings OUT of `.dev.vars` so `wrangler dev` never binds them into Worker `env`.
+# Put them in git-ignored `.dev.vars.owner` instead (used ONLY by CLI `db:migrate`, `db:seed`, `db:set-connector-password`):
+#   OWNER_DATABASE_URL=postgresql://neondb_owner:PASSWORD@DIRECT_DEV_HOST/neondb?sslmode=verify-full
+#   OWNER_ENTERPRISE_DATABASE_URL=postgresql://neondb_owner:PASSWORD@DIRECT_DEV_HOST/stockroom_enterprise?sslmode=verify-full
+
+# For Vitest runs against the separate Neon `test` branch, create `.dev.vars.test` (also git-ignored) with:
+#   TEST_CONNECTOR_DATABASE_URL=postgresql://stockroom_app:PASSWORD@DIRECT_TEST_HOST/neondb?sslmode=verify-full
+#   TEST_OWNER_DATABASE_URL=postgresql://neondb_owner:PASSWORD@DIRECT_TEST_HOST/neondb?sslmode=verify-full
+#   TEST_ENTERPRISE_CONNECTOR_DATABASE_URL=postgresql://stockroom_app:PASSWORD@DIRECT_TEST_HOST/stockroom_enterprise?sslmode=verify-full
+#   TEST_ENTERPRISE_OWNER_DATABASE_URL=postgresql://neondb_owner:PASSWORD@DIRECT_TEST_HOST/stockroom_enterprise?sslmode=verify-full
