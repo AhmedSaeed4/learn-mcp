@@ -1,0 +1,11 @@
+import { defineConfig } from "vitest/config";
+
+/**
+ * DB-free, offline unit test configuration for GitHub Actions CI (`npm run test:unit`).
+ * Runs without `.dev.vars.test`, Neon Postgres, or Cloudflare remote bindings.
+ */
+export default defineConfig({
+  test: {
+    include: ["test/embeddings/**/*.test.ts"],
+  },
+});

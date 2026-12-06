@@ -1,0 +1,46 @@
+name: Step 08 Retrieval Eval & Typecheck CI
+
+on:
+  push:
+    paths:
+      - "step-08-semantic-search-pgvector/**"
+      - ".github/workflows/step-08-ci.yml"
+  pull_request:
+    paths:
+      - "step-08-semantic-search-pgvector/**"
+      - ".github/workflows/step-08-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  step-08-eval-and-typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: step-08-semantic-search-pgvector
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: step-08-semantic-search-pgvector/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run DB-free unit tests
+        run: npm run test:unit
+
+      - name: Run retrieval eval (offline test embedder)
+        env:
+          USE_TEST_EMBEDDER: "true"
+        run: npm run eval:retrieval
