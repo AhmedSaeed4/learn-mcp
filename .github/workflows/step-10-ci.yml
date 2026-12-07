@@ -1,0 +1,52 @@
+name: Step 10 Widget Build, Eval & Typecheck CI
+
+on:
+  push:
+    paths:
+      - "step-10-skills-over-mcp/**"
+      - ".github/workflows/step-10-ci.yml"
+  pull_request:
+    paths:
+      - "step-10-skills-over-mcp/**"
+      - ".github/workflows/step-10-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  step-10-widgets-and-typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: step-10-skills-over-mcp
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: step-10-skills-over-mcp/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build single-file React widgets
+        run: npm run build:widgets
+
+      - name: Typecheck (widgets + Worker)
+        run: npm run typecheck:only
+
+      - name: Run DB-free unit tests
+        run: npx vitest run --config vitest.unit.config.ts
+
+      - name: Run D1 tenancy unit tests
+        run: npm run test:tenancy-unit
+
+      - name: Run retrieval eval (offline test embedder)
+        env:
+          USE_TEST_EMBEDDER: "true"
+        run: npm run eval:retrieval
