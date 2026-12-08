@@ -1,0 +1,150 @@
+import { readFileSync } from "node:fs";
+import { builtinModules } from "node:module";
+import { resolve } from "node:path";
+import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
+import { defineConfig } from "vitest/config";
+import { assertIsolatedTestBranchUrl, parseEnvFile } from "./scripts/env.ts";
+import { normalizeDatabaseUrl } from "./src/db/client.ts";
+
+function resolveTestDatabaseUrls(): {
+  connectorUrl: string;
+  ownerUrl: string;
+  enterpriseConnectorUrl: string;
+  enterpriseOwnerUrl: string;
+} {
+  const testFileVars = parseEnvFile(resolve(".dev.vars.test"));
+  const connectorRaw =
+    process.env.TEST_CONNECTOR_DATABASE_URL?.trim() ||
+    testFileVars.TEST_CONNECTOR_DATABASE_URL?.trim() ||
+    "";
+  const ownerRaw =
+    process.env.TEST_OWNER_DATABASE_URL?.trim() ||
+    testFileVars.TEST_OWNER_DATABASE_URL?.trim() ||
+    "";
+  const entConnectorRaw =
+    process.env.TEST_ENTERPRISE_CONNECTOR_DATABASE_URL?.trim() ||
+    testFileVars.TEST_ENTERPRISE_CONNECTOR_DATABASE_URL?.trim() ||
+    "";
+  const entOwnerRaw =
+    process.env.TEST_ENTERPRISE_OWNER_DATABASE_URL?.trim() ||
+    testFileVars.TEST_ENTERPRISE_OWNER_DATABASE_URL?.trim() ||
+    "";
+
+  if (!connectorRaw || !ownerRaw || !entConnectorRaw || !entOwnerRaw) {
+    throw new Error(
+      "TEST_CONNECTOR_DATABASE_URL, TEST_OWNER_DATABASE_URL, TEST_ENTERPRISE_CONNECTOR_DATABASE_URL, and TEST_ENTERPRISE_OWNER_DATABASE_URL are required in .dev.vars.test (git-ignored) before running Vitest.",
+    );
+  }
+
+  const devVars = parseEnvFile(resolve(".dev.vars"));
+  const ownerVars = parseEnvFile(resolve(".dev.vars.owner"));
+  const devUrls = [
+    ownerVars.OWNER_DATABASE_URL,
+    ownerVars.OWNER_ENTERPRISE_DATABASE_URL,
+    devVars.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE,
+    devVars.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ENTERPRISE,
+  ];
+  assertIsolatedTestBranchUrl(
+    connectorRaw,
+    devUrls,
+    "TEST_CONNECTOR_DATABASE_URL",
+  );
+  assertIsolatedTestBranchUrl(ownerRaw, devUrls, "TEST_OWNER_DATABASE_URL");
+  assertIsolatedTestBranchUrl(
+    entConnectorRaw,
+    devUrls,
+    "TEST_ENTERPRISE_CONNECTOR_DATABASE_URL",
+  );
+  assertIsolatedTestBranchUrl(
+    entOwnerRaw,
+    devUrls,
+    "TEST_ENTERPRISE_OWNER_DATABASE_URL",
+  );
+
+  return {
+    connectorUrl: normalizeDatabaseUrl(connectorRaw, {
+      forWorkersRuntime: false,
+      requireDirectHost: true,
+    }),
+    ownerUrl: normalizeDatabaseUrl(ownerRaw, {
+      forWorkersRuntime: false,
+      requireDirectHost: true,
+    }),
+    enterpriseConnectorUrl: normalizeDatabaseUrl(entConnectorRaw, {
+      forWorkersRuntime: false,
+      requireDirectHost: true,
+    }),
+    enterpriseOwnerUrl: normalizeDatabaseUrl(entOwnerRaw, {
+      forWorkersRuntime: false,
+      requireDirectHost: true,
+    }),
+  };
+}
+
+export default defineConfig(async () => {
+  const migrations = await readD1Migrations("./migrations");
+  const {
+    connectorUrl,
+    ownerUrl,
+    enterpriseConnectorUrl,
+    enterpriseOwnerUrl,
+  } = resolveTestDatabaseUrls();
+  const wranglerConfigJson = readFileSync(resolve("wrangler.jsonc"), "utf8");
+
+  // Required by Wrangler/Vitest pool's applyHyperdriveEnvVars before merging miniflare.hyperdrives.
+  process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE =
+    connectorUrl;
+  process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ENTERPRISE =
+    enterpriseConnectorUrl;
+
+  return {
+    test: {
+      setupFiles: ["./test/apply-migrations.ts"],
+      fileParallelism: false,
+      testTimeout: 30_000,
+      hookTimeout: 30_000,
+      deps: {
+        optimizer: {
+          ssr: {
+            enabled: true,
+            include: ["pg", "pg-cloudflare"],
+            rolldownOptions: {
+              external: [
+                ...builtinModules,
+                /^node:/,
+                /^cloudflare:/,
+                "pg-native",
+              ],
+            },
+          },
+        },
+      },
+    },
+    plugins: [
+      cloudflareTest({
+        remoteBindings: false,
+        wrangler: { configPath: "./wrangler.jsonc" },
+        miniflare: {
+          hyperdrives: {
+            HYPERDRIVE: connectorUrl,
+            HYPERDRIVE_ENTERPRISE: enterpriseConnectorUrl,
+          },
+          bindings: {
+            TEST_MIGRATIONS: migrations,
+            BETTER_AUTH_SECRET:
+              "vitest-only-test-secret-must-be-at-least-32-chars",
+            BETTER_AUTH_URL: "",
+            USE_TEST_EMBEDDER: "true",
+            TEST_OWNER_DATABASE_URL: ownerUrl,
+            TEST_ENTERPRISE_OWNER_DATABASE_URL: enterpriseOwnerUrl,
+            // Real connector URLs (no local Hyperdrive proxy), for tests that must
+            // exercise row-level security as the least-privilege role itself.
+            TEST_CONNECTOR_DATABASE_URL: connectorUrl,
+            TEST_ENTERPRISE_CONNECTOR_DATABASE_URL: enterpriseConnectorUrl,
+            TEST_WRANGLER_CONFIG_JSON: wranglerConfigJson,
+          },
+        },
+      }),
+    ],
+  };
+});
