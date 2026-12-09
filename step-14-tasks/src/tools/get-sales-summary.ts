@@ -1,0 +1,80 @@
+import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
+import type { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import {
+  SUMMARY_GROUP_BY,
+  getSalesSummary,
+  getSalesSummaryOutputSchema,
+  isoDateSchema,
+  validateGetSalesSummaryInput,
+} from "../db/queries";
+import { WIDGET_URIS } from "../widgets/registry";
+import { runTenantTool } from "./context";
+import { budgetSalesSummaryResultForUi } from "./payload-budget";
+
+const getSalesSummaryInputSchema = z.strictObject({
+  groupBy: z
+    .enum(SUMMARY_GROUP_BY)
+    .default("month")
+    .describe("Dimension to aggregate totals by: 'month', 'product', or 'customer'."),
+  dateFrom: isoDateSchema
+    .optional()
+    .describe("Optional inclusive start date filter (YYYY-MM-DD)."),
+  dateTo: isoDateSchema
+    .optional()
+    .describe("Optional inclusive end date filter (YYYY-MM-DD)."),
+  includeCancelled: z
+    .boolean()
+    .default(false)
+    .describe("Include cancelled orders in totals (defaults to false)."),
+  limit: z
+    .number()
+    .int("Limit must be a whole number.")
+    .min(1, "Limit must be at least 1.")
+    .max(50, "Limit must be 50 or fewer.")
+    .default(12)
+    .describe("Maximum number of summary groups to return (1 to 50, defaults to 12)."),
+});
+
+/** Registers `get_sales_summary` returning company-scoped totals and interactive `SalesChart` UI metadata. */
+export function registerGetSalesSummaryTool(server: McpServer): void {
+  registerAppTool(
+    server,
+    "get_sales_summary",
+    {
+      title: "Get Sales Summary",
+      description:
+        "Compute Stockroom sales totals (orderCount, totalUnits, totalRevenue in company currency) grouped by 'month', 'product', or 'customer' and render the SalesChart widget. Optional YYYY-MM-DD dateFrom/dateTo filters; excludes cancelled orders unless includeCancelled is true; limit 1–50 (default 12). Scoped strictly to your signed-in company.",
+      inputSchema: getSalesSummaryInputSchema,
+      outputSchema: getSalesSummaryOutputSchema,
+      _meta: {
+        ui: {
+          resourceUri: WIDGET_URIS.salesChart,
+        },
+      },
+      annotations: {
+        title: "Get Sales Summary",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    (input) =>
+      runTenantTool(
+        "Could not compute sales summary from Neon Postgres right now.",
+        async (tx, caller) => {
+          const rawResult = await getSalesSummary(tx, caller.orgId, input);
+          const { structured, text } = budgetSalesSummaryResultForUi(rawResult);
+
+          return {
+            content: [{ type: "text" as const, text }],
+            structuredContent: { ...structured },
+          };
+        },
+        () => {
+          validateGetSalesSummaryInput(input);
+        },
+      ),
+  );
+}
