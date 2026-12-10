@@ -33,7 +33,7 @@ A1 src/tools/find-products.ts:1 Only src/db/client.ts may import the Postgres dr
 ## Testing & Verification
 
 - **Architecture & build:** `bash scripts/check-architecture.sh` (`A1–A5`), `npm run typecheck`, `npx cf build`, and `npx cf deploy --prebuilt --dry-run` all passed cleanly.
-- **Automated tests:** `npm test` passed **208 / 208** tests across **25** files (`88` unit, `52` tenancy-unit, and full Neon/Workers integration + cross-tenant checks). `npm run eval:retrieval` scored `10/10` top-3 hits and `2/2` abstentions offline. `npm run evals` skipped cleanly with exit `0` because `ANTHROPIC_API_KEY` was unset.
+- **Automated tests & CI:** `npm test` passed **208 / 208** tests across **25** files (`88` unit, `52` tenancy-unit, and full Neon/Workers integration + cross-tenant checks), and **GitHub Actions (`Step 17 CI`)** passed green on push (`ci-pass.png`). `npm run eval:retrieval` scored `10/10` top-3 hits and `2/2` abstentions offline. `npm run evals` skipped cleanly with exit `0` because `ANTHROPIC_API_KEY` was unset.
 - **Live clients & traces:** Tested in Claude (`30/30` full pass across `kats` and `food`; `OrdersTable`, `SalesChart`, and `TaskStatus` widgets rendered, and Case 25 cited `returns.md:4`) and ChatGPT (`29/30` -> `30/30` tool choices, `29/30` full pass with Case 20 using the documented non-Tasks fallback and Case 25 citing `returns.md:4` under `food`). Cloudflare Observability captured real `POST /mcp` traces with D1, `UserState` DO, `stockroom.neon.transaction`, and `stockroom.workflow.status` spans (`cf-trace.png`).
 
 ## Reflection
