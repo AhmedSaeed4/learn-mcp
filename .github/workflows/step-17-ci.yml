@@ -1,0 +1,97 @@
+name: Step 17 CI
+
+on:
+  push:
+    paths:
+      - "step-17-testing-and-observability/**"
+      - ".github/workflows/step-17-ci.yml"
+  pull_request:
+    paths:
+      - "step-17-testing-and-observability/**"
+      - ".github/workflows/step-17-ci.yml"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: step-17-testing-and-observability
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: step-17-testing-and-observability/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: bash scripts/check-architecture.sh
+      - run: npm run test:unit
+      - run: npm run test:tenancy-unit
+      - run: USE_TEST_EMBEDDER=true npm run eval:retrieval
+      - run: npx cf build
+
+  neon-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Never cancel an active suite partway through its database cleanup.
+    concurrency:
+      group: step-17-neon-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Explain PR coverage
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        run: echo "Full Neon integration skipped on pull requests. The offline job runs authenticated isolation."
+      - name: Check integration configuration
+        id: integration
+        if: github.event_name == 'push'
+        working-directory: .
+        env:
+          TEST_CONNECTOR_DATABASE_URL: ${{ secrets.TEST_CONNECTOR_DATABASE_URL }}
+          TEST_OWNER_DATABASE_URL: ${{ secrets.TEST_OWNER_DATABASE_URL }}
+          TEST_ENTERPRISE_CONNECTOR_DATABASE_URL: ${{ secrets.TEST_ENTERPRISE_CONNECTOR_DATABASE_URL }}
+          TEST_ENTERPRISE_OWNER_DATABASE_URL: ${{ secrets.TEST_ENTERPRISE_OWNER_DATABASE_URL }}
+          TEST_FORBIDDEN_DEV_HOSTS: ${{ vars.TEST_FORBIDDEN_DEV_HOSTS }}
+        run: |
+          count=0
+          for key in TEST_CONNECTOR_DATABASE_URL TEST_OWNER_DATABASE_URL TEST_ENTERPRISE_CONNECTOR_DATABASE_URL TEST_ENTERPRISE_OWNER_DATABASE_URL; do
+            if [[ -n "${!key}" ]]; then
+              count=$((count+1))
+            fi
+          done
+          if [[ "$count" -eq 0 ]]; then
+            message="Full Neon integration skipped because this repository has no test database secrets."
+            echo "::warning::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$count" -ne 4 || -z "$TEST_FORBIDDEN_DEV_HOSTS" ]]; then
+            echo "::error::Set all four test database secrets and TEST_FORBIDDEN_DEV_HOSTS before running Neon integration."
+            exit 1
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.integration.outputs.enabled == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.integration.outputs.enabled == 'true'
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: step-17-testing-and-observability/package-lock.json
+      - run: npm ci
+        if: steps.integration.outputs.enabled == 'true'
+      - run: npm test
+        if: steps.integration.outputs.enabled == 'true'
+        env:
+          STOCKROOM_TEST_CI: "1"
+          TEST_CONNECTOR_DATABASE_URL: ${{ secrets.TEST_CONNECTOR_DATABASE_URL }}
+          TEST_OWNER_DATABASE_URL: ${{ secrets.TEST_OWNER_DATABASE_URL }}
+          TEST_ENTERPRISE_CONNECTOR_DATABASE_URL: ${{ secrets.TEST_ENTERPRISE_CONNECTOR_DATABASE_URL }}
+          TEST_ENTERPRISE_OWNER_DATABASE_URL: ${{ secrets.TEST_ENTERPRISE_OWNER_DATABASE_URL }}
+          TEST_FORBIDDEN_DEV_HOSTS: ${{ vars.TEST_FORBIDDEN_DEV_HOSTS }}
