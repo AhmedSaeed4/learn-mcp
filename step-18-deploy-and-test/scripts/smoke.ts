@@ -59,6 +59,9 @@ function mcpRequest(
     "Mcp-Protocol-Version": protocolVersion,
     "Mcp-Method": method,
   });
+  if (method === "tools/call" && typeof params.name === "string") {
+    headers.set("Mcp-Name", params.name);
+  }
   if (token) headers.set("Authorization", `Bearer ${token}`);
   return request(mcpUrl, {
     method: "POST",
