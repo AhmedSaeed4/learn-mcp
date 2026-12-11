@@ -1,0 +1,218 @@
+name: Step 18 CI and release
+
+on:
+  push:
+    branches: ["**"]
+    paths: ["step-18-deploy-and-test/**", ".github/workflows/step-18-ci.yml"]
+  pull_request:
+    paths: ["step-18-deploy-and-test/**", ".github/workflows/step-18-ci.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: step-18-deploy-and-test
+    shell: bash
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: step-18-deploy-and-test/package-lock.json
+      - run: npm ci
+      - run: bash scripts/check-architecture.sh
+      - run: npm run typecheck
+      - run: npm run test:unit
+      - run: npm run test:tenancy-unit
+      - run: npm run eval:retrieval
+        env:
+          USE_TEST_EMBEDDER: "true"
+      - name: Check staging build
+        env:
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          STOCKROOM_ALLOW_UNPINNED_BUILD: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN == '' && '1' || '0' }}
+        run: |
+          npm run build:widgets
+          npx cf build --mode staging
+      - name: Explain fork PR coverage
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+        run: echo "Neon integration skipped for fork PR. Offline tenancy checks ran without secrets." >> "$GITHUB_STEP_SUMMARY"
+
+  neon-integration:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      # The same isolated fixture databases may also serve the Step 17 job.
+      group: step-17-neon-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: step-18-deploy-and-test/package-lock.json
+      - run: npm ci
+      - run: npm test
+        env:
+          STOCKROOM_TEST_CI: "1"
+          TEST_CONNECTOR_DATABASE_URL: ${{ secrets.TEST_CONNECTOR_DATABASE_URL }}
+          TEST_OWNER_DATABASE_URL: ${{ secrets.TEST_OWNER_DATABASE_URL }}
+          TEST_ENTERPRISE_CONNECTOR_DATABASE_URL: ${{ secrets.TEST_ENTERPRISE_CONNECTOR_DATABASE_URL }}
+          TEST_ENTERPRISE_OWNER_DATABASE_URL: ${{ secrets.TEST_ENTERPRISE_OWNER_DATABASE_URL }}
+          TEST_FORBIDDEN_DEV_HOSTS: ${{ vars.TEST_FORBIDDEN_DEV_HOSTS }}
+
+  staging:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    needs: [offline, neon-integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: step-18-staging-${{ github.repository }}
+      cancel-in-progress: false
+    environment: staging
+    env:
+      STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: step-18-deploy-and-test/package-lock.json
+      - run: npm ci
+      - name: Check staging smoke configuration
+        run: npm run smoke -- staging --check-config
+        env:
+          STOCKROOM_SMOKE_TOKEN: ${{ secrets.STOCKROOM_SMOKE_TOKEN }}
+      - name: Build staging once
+        run: |
+          npm run build:widgets
+          npx cf build --mode staging
+      - name: Verify staging revision is current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          test "$current_sha" = "$GITHUB_SHA" || { echo "::error::This staging release was superseded by a newer main commit. Dispatch Step 18 from main to release that revision."; exit 1; }
+      - name: Deploy the staging build
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Configure staging Cloudflare credentials."; exit 1; }
+          npx cf deploy --prebuilt --mode staging --no-provision --message "Step 18 $GITHUB_SHA"
+      - name: Smoke-test staging
+        id: smoke
+        run: npm run smoke -- staging
+        env:
+          STOCKROOM_SMOKE_TOKEN: ${{ secrets.STOCKROOM_SMOKE_TOKEN }}
+      - name: Run the staging eval gate
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          STOCKROOM_EVAL_ENV_ONLY: "1"
+          STOCKROOM_REQUIRE_PAID_EVALS: ${{ vars.STOCKROOM_REQUIRE_PAID_EVALS }}
+          STOCKROOM_EVAL_MODEL: ${{ vars.STOCKROOM_EVAL_MODEL }}
+          STOCKROOM_EVAL_STAGING_URL: ${{ steps.smoke.outputs.mcp_url }}
+          STOCKROOM_EVAL_READ_TOKEN: ${{ secrets.STOCKROOM_EVAL_READ_TOKEN }}
+          STOCKROOM_EVAL_READ_TOKEN_B: ${{ secrets.STOCKROOM_EVAL_READ_TOKEN_B }}
+          STOCKROOM_EVAL_IMPORT_ID: ${{ vars.STOCKROOM_EVAL_IMPORT_ID }}
+          STOCKROOM_EVAL_REPORT_ID: ${{ vars.STOCKROOM_EVAL_REPORT_ID }}
+        run: |
+          if [[ -z "${ANTHROPIC_API_KEY//[[:space:]]/}" ]]; then
+            message="Paid staging evals skipped because ANTHROPIC_API_KEY is unset. Review the manual staging checklist before approving production."
+            if [[ "$STOCKROOM_REQUIRE_PAID_EVALS" == "true" ]]; then
+              echo "::error::Paid staging evals are required. Configure ANTHROPIC_API_KEY in the staging environment."
+              exit 1
+            fi
+            echo "::warning::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The Step 17 runner fails unless all 30 selection and 8 connector cases pass.
+          npm run evals -- --paid
+          echo "Paid staging evals passed (30/30 choice, 8/8 read-only connector)." >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain the sanitized staging eval result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: step-18-staging-evals-${{ github.run_attempt }}
+          path: step-18-deploy-and-test/evals/automated-results.json
+          if-no-files-found: ignore
+
+  production:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    needs: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: step-18-production-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    # Configure required reviewers and main-only deployments in GitHub.
+    environment: production
+    env:
+      STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+      STOCKROOM_BOOTSTRAP_RELEASE: ${{ vars.STOCKROOM_BOOTSTRAP_RELEASE }}
+    steps:
+      - name: Confirm production Environment approval
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          approved=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+            --jq 'any(.[]; .state == "approved" and any(.environments[]; .name == "production"))')
+          test "$approved" = true || { echo "::error::No production Environment approval is recorded."; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: step-18-deploy-and-test/package-lock.json
+      - run: npm ci
+      - name: Check production smoke configuration
+        run: npm run smoke -- production --check-config
+        env:
+          STOCKROOM_SMOKE_TOKEN: ${{ secrets.STOCKROOM_SMOKE_TOKEN }}
+      - name: Build approved production revision once
+        run: |
+          npm run build:widgets
+          npx cf build --mode production
+      - name: Verify production revision is current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')
+          test "$current_sha" = "$GITHUB_SHA" || { echo "::error::This production release was superseded by a newer main commit. Dispatch Step 18 from main to release that revision."; exit 1; }
+      - name: Deploy the production build
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Configure production Cloudflare credentials."; exit 1; }
+          npx cf deploy --prebuilt --mode production --no-provision --message "Step 18 $GITHUB_SHA"
+      - name: Smoke-test production
+        run: npm run smoke -- production
+        env:
+          STOCKROOM_SMOKE_TOKEN: ${{ secrets.STOCKROOM_SMOKE_TOKEN }}

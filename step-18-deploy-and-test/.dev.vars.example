@@ -1,0 +1,15 @@
+# Copy to .dev.vars for local development. Replace placeholders privately.
+# Generate two independent random secrets of at least 32 characters.
+BETTER_AUTH_SECRET=replace-with-a-local-auth-secret
+REQUEST_STATE_HMAC_SECRET=replace-with-a-local-confirmation-secret
+BETTER_AUTH_URL=http://localhost:8787
+
+# Use connector-role URLs for the isolated dev Neon databases. Keep owner URLs
+# in .dev.vars.owner and test database URLs in .dev.vars.test.
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgresql://stockroom_app:replace-me@ep-dev.example.neon.tech/neondb?sslmode=verify-full
+CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE_ENTERPRISE=postgresql://stockroom_app:replace-me@ep-dev.example.neon.tech/stockroom_enterprise?sslmode=verify-full
+USE_TEST_EMBEDDER=true
+
+# Use the same account subdomain label as an exported shell variable for builds
+# or a GitHub Actions variable for releases. Local development needs no pin.
+STOCKROOM_WORKERS_DEV_SUBDOMAIN=your-workers-dev-subdomain
