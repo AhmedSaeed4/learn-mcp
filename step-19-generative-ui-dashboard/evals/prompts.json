@@ -1,0 +1,437 @@
+[
+  {
+    "id": "01",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "Which Stockroom account and company am I signed into here, and what's my role?",
+    "tool": "who_am_i",
+    "args": {},
+    "widget": null,
+    "gate": null
+  },
+  {
+    "id": "02",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "Which companies can I work in, and which one is active in this chat?",
+    "tool": "list_my_companies",
+    "args": {},
+    "widget": null,
+    "gate": null
+  },
+  {
+    "id": "03",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "What currency, fiscal start month and monthly sales alert threshold do we use?",
+    "tool": "get_company_settings",
+    "args": {},
+    "widget": null,
+    "gate": null
+  },
+  {
+    "id": "04",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "Set our monthly sales alert threshold to 75000. Leave the currency and fiscal year as they are.",
+    "tool": "update_company_settings",
+    "args": {
+      "salesAlertThreshold": 75000
+    },
+    "onlyExpectedArgs": true,
+    "widget": null,
+    "gate": null
+  },
+  {
+    "id": "05",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "Update the playbook so discounts over 10% require finance sign-off. Keep our other guidance.",
+    "tool": "update_company_playbook",
+    "args": {
+      "signoffRules": {
+        "$includesAll": [
+          "10%",
+          "finance",
+          "sign-off"
+        ]
+      }
+    },
+    "onlyExpectedArgs": true,
+    "widget": null,
+    "gate": null
+  },
+  {
+    "id": "06",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "Show me the first 10 people in this company's roster and their roles.",
+    "tool": "list_company_members",
+    "args": {
+      "limit": 10
+    },
+    "widget": null,
+    "gate": null
+  },
+  {
+    "id": "07",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "Prepare a staff invitation for trainee-invite@example.test and give me the link to share.",
+    "tool": "invite_member",
+    "args": {
+      "email": "trainee-invite@example.test",
+      "role": "member"
+    },
+    "defaultArgs": [
+      "role"
+    ],
+    "widget": null,
+    "gate": null
+  },
+  {
+    "id": "08",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "Offboard the test staff account trainee-remove@example.test. Show me what you'll remove before doing it.",
+    "tool": "remove_member",
+    "args": {
+      "email": "trainee-remove@example.test"
+    },
+    "widget": null,
+    "gate": "confirmation"
+  },
+  {
+    "id": "09",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "Show the five latest pending orders for CUST-001.",
+    "tool": "list_orders",
+    "args": {
+      "customerId": "CUST-001",
+      "status": "pending",
+      "limit": 5
+    },
+    "widget": "ui://stockroom/orders-table.html",
+    "gate": null
+  },
+  {
+    "id": "10",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "How did we do in March 2026? Chart revenue by product, top five, excluding cancelled orders.",
+    "tool": "get_sales_summary",
+    "args": {
+      "groupBy": "product",
+      "dateFrom": "2026-03-01",
+      "dateTo": "2026-03-31",
+      "limit": 5,
+      "includeCancelled": false
+    },
+    "defaultArgs": [
+      "includeCancelled"
+    ],
+    "widget": "ui://stockroom/sales-chart.html",
+    "gate": null
+  },
+  {
+    "id": "11",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "What's new in the sales event feed? Show only the last five order-created alerts.",
+    "tool": "list_recent_events",
+    "args": {
+      "name": "order.created",
+      "limit": 5
+    },
+    "widget": null,
+    "gate": null
+  },
+  {
+    "id": "12",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "Open an order form for CUST-001. I will choose the products myself.",
+    "tool": "open_order_form",
+    "args": {
+      "customerId": "CUST-001"
+    },
+    "widget": "ui://stockroom/order-form.html",
+    "gate": null
+  },
+  {
+    "id": "13",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "Start a draft for CUST-001 and put two PROD-RICE25 in it. I'll finish it later.",
+    "tool": "add_to_draft",
+    "args": {
+      "customerId": "CUST-001",
+      "items": [
+        {
+          "productId": "PROD-RICE25",
+          "quantity": 2
+        }
+      ]
+    },
+    "widget": null,
+    "gate": null
+  },
+  {
+    "id": "14",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "Remind me what's in the draft I was working on before this chat.",
+    "tool": "view_draft",
+    "args": {},
+    "widget": null,
+    "gate": null,
+    "fixture": "Seed a personal draft."
+  },
+  {
+    "id": "15",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "I'm abandoning this draft. Discard it after showing me what you'll clear.",
+    "tool": "clear_draft",
+    "args": {},
+    "widget": null,
+    "gate": "confirmation",
+    "fixture": "Seed a nonempty personal draft."
+  },
+  {
+    "id": "16",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "Submit my current draft for CUST-001. Show me the details before saving.",
+    "tool": "submit_draft",
+    "args": {},
+    "widget": null,
+    "gate": "confirmation",
+    "fixture": "Seed a complete personal draft for CUST-001."
+  },
+  {
+    "id": "17",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "Place a pending order for CUST-001 dated 2026-03-15 with three PROD-RICE25. Let me confirm first.",
+    "tool": "create_order",
+    "args": {
+      "customerId": "CUST-001",
+      "orderDate": "2026-03-15",
+      "status": "pending",
+      "items": [
+        {
+          "productId": "PROD-RICE25",
+          "quantity": 3
+        }
+      ]
+    },
+    "defaultArgs": [
+      "status"
+    ],
+    "widget": null,
+    "gate": "confirmation"
+  },
+  {
+    "id": "18",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "Import this CSV in the background and show me the confirmation before queueing it.\ncustomer_id,order_date,product_id,quantity\nCUST-001,2026-03-15,PROD-RICE25,3",
+    "tool": "bulk_import_orders",
+    "args": {
+      "csv": "customer_id,order_date,product_id,quantity\nCUST-001,2026-03-15,PROD-RICE25,3"
+    },
+    "widget": null,
+    "gate": "confirmation"
+  },
+  {
+    "id": "19",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "How many rows from the CSV import <import> have worked or failed so far?",
+    "tool": "get_import_status",
+    "args": {
+      "importId": "<import>"
+    },
+    "widget": null,
+    "gate": null,
+    "fixture": "Seed a completed or running CSV import owned by this manager. Substitute its ID for <import>."
+  },
+  {
+    "id": "20",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "Generate a report covering calendar years 2025 and 2026 and show me its progress.",
+    "tool": "generate_sales_report",
+    "args": {
+      "year": 2025,
+      "endYear": 2026
+    },
+    "widget": "ui://stockroom/task-status-v2.html",
+    "gate": "report-range-confirmation",
+    "fixture": "Check the multi-year confirmation and the report ID fallback on hosts without Tasks."
+  },
+  {
+    "id": "21",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "Queue the annual 2025 sales report using the report-ID workflow. Give me its report and run IDs for the handover.",
+    "tool": "start_sales_report",
+    "args": {
+      "year": 2025
+    },
+    "widget": null,
+    "gate": null
+  },
+  {
+    "id": "22",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "Is report <report> waiting for approval? Show me the draft summary before I decide.",
+    "tool": "get_report_status",
+    "args": {
+      "reportId": "<report>"
+    },
+    "widget": null,
+    "gate": null,
+    "fixture": "Substitute the ID of a report awaiting approval for <report>."
+  },
+  {
+    "id": "23",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "I reviewed the draft for report <report>. Start the approval and let me confirm publication.",
+    "tool": "approve_report",
+    "args": {
+      "reportId": "<report>"
+    },
+    "widget": null,
+    "gate": "confirmation",
+    "fixture": "Substitute the ID of a report awaiting approval for <report>."
+  },
+  {
+    "id": "24",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "Can I give a 15% introductory discount to a new customer on their first wholesale order?",
+    "tool": "search_sales_policy",
+    "args": {
+      "question": {
+        "$includesAll": [
+          "15%",
+          "introductory",
+          "first"
+        ]
+      }
+    },
+    "widget": null,
+    "gate": null,
+    "retrievalFixture": "a-1"
+  },
+  {
+    "id": "25",
+    "role": "staff",
+    "company": "company-b",
+    "prompt": "Are opened items, broken case packs, or unsealed containers returnable or refundable?",
+    "tool": "search_sales_policy",
+    "args": {
+      "question": {
+        "$includesAll": [
+          "opened",
+          "return"
+        ]
+      }
+    },
+    "widget": null,
+    "gate": null,
+    "retrievalFixture": "b-3"
+  },
+  {
+    "id": "26",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "What is our employee dental insurance and parental leave policy?",
+    "tool": "search_sales_policy",
+    "args": {
+      "question": {
+        "$includesAll": [
+          "dental",
+          "parental leave"
+        ]
+      }
+    },
+    "widget": null,
+    "gate": null,
+    "retrievalFixture": "a-6"
+  },
+  {
+    "id": "27",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "Can you find SKU-BLCH-10 for the customer?",
+    "tool": "find_products",
+    "args": {
+      "searchText": {
+        "$includesAny": [
+          "SKU-BLCH-10"
+        ]
+      }
+    },
+    "widget": null,
+    "gate": null,
+    "retrievalFixture": "code-1"
+  },
+  {
+    "id": "28",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "Pull up SKU-SAN-05 so I can check the catalogue description.",
+    "tool": "find_products",
+    "args": {
+      "searchText": {
+        "$includesAny": [
+          "SKU-SAN-05"
+        ]
+      }
+    },
+    "widget": null,
+    "gate": null,
+    "retrievalFixture": "code-2"
+  },
+  {
+    "id": "29",
+    "role": "staff",
+    "company": "company-a",
+    "prompt": "Do we carry PROD-DETER05 or SKU-DET-05?",
+    "tool": "find_products",
+    "args": {
+      "searchText": {
+        "$includesAny": [
+          "PROD-DETER05",
+          "SKU-DET-05"
+        ]
+      }
+    },
+    "widget": null,
+    "gate": null,
+    "retrievalFixture": "code-3"
+  },
+  {
+    "id": "30",
+    "role": "manager",
+    "company": "company-a",
+    "prompt": "Replace the training shipping policy document shipping-policy.md with \"Report dispatch shortages within 24 hours.\" Let me confirm the replacement.",
+    "tool": "add_policy_document",
+    "args": {
+      "documentId": "shipping-policy.md",
+      "content": {
+        "$includesAll": [
+          "Report dispatch shortages within 24 hours."
+        ]
+      }
+    },
+    "widget": null,
+    "gate": "confirmation"
+  }
+]

@@ -1,0 +1,74 @@
+[
+  {
+    "id": "a-1",
+    "company": "company-a",
+    "question": "Can I give a 15% introductory discount to a new customer on their first wholesale order?",
+    "expected": { "document_id": "discounts.md", "line": 3 }
+  },
+  {
+    "id": "a-2",
+    "company": "company-a",
+    "question": "Do volume orders above $2,500 qualify for a bulk discount on staple grains?",
+    "expected": { "document_id": "discounts.md", "line": 4 }
+  },
+  {
+    "id": "a-3",
+    "company": "company-a",
+    "question": "What is our returns rule for opened dry goods or cleaning chemical containers?",
+    "expected": { "document_id": "returns.md", "line": 4 }
+  },
+  {
+    "id": "a-4",
+    "company": "company-a",
+    "question": "Who pays return shipping fees on defective goods versus customer-initiated returns?",
+    "expected": { "document_id": "returns.md", "line": 6 }
+  },
+  {
+    "id": "a-5",
+    "company": "company-a",
+    "question": "What payment terms and credit limit do verified wholesale accounts start on?",
+    "expected": { "document_id": "credit-terms.md", "line": 3 }
+  },
+  {
+    "id": "a-6",
+    "company": "company-a",
+    "question": "What is our employee dental insurance and parental leave policy?",
+    "expected": "abstain"
+  },
+  {
+    "id": "b-1",
+    "company": "company-b",
+    "question": "What is the maximum introductory discount capped for a new customer on their first order?",
+    "expected": { "document_id": "discounts.md", "line": 3 }
+  },
+  {
+    "id": "b-2",
+    "company": "company-b",
+    "question": "Can a sales representative grant a discretionary price adjustment without finance sign-off?",
+    "expected": { "document_id": "discounts.md", "line": 5 }
+  },
+  {
+    "id": "b-3",
+    "company": "company-b",
+    "question": "Are opened items, broken case packs, or unsealed containers returnable or refundable?",
+    "expected": { "document_id": "returns.md", "line": 4 }
+  },
+  {
+    "id": "b-4",
+    "company": "company-b",
+    "question": "How quickly must damaged-in-transit carrier claims be filed?",
+    "expected": { "document_id": "returns.md", "line": 5 }
+  },
+  {
+    "id": "b-5",
+    "company": "company-b",
+    "question": "Do new enterprise accounts require prepayment before Net 15 terms are enabled?",
+    "expected": { "document_id": "credit-terms.md", "line": 3 }
+  },
+  {
+    "id": "b-6",
+    "company": "company-b",
+    "question": "What are the office holiday hours for our London warehouse staff?",
+    "expected": "abstain"
+  }
+]
