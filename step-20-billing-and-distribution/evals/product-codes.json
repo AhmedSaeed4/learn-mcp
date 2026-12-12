@@ -1,0 +1,20 @@
+[
+  {
+    "id": "code-1",
+    "question": "SKU-BLCH-10",
+    "expectedProductId": "PROD-BLEACH10",
+    "expectedSku": "SKU-BLCH-10"
+  },
+  {
+    "id": "code-2",
+    "question": "SKU-SAN-05",
+    "expectedProductId": "PROD-SANIT05",
+    "expectedSku": "SKU-SAN-05"
+  },
+  {
+    "id": "code-3",
+    "question": "Do we carry PROD-DETER05 or SKU-DET-05?",
+    "expectedProductId": "PROD-DETER05",
+    "expectedSku": "SKU-DET-05"
+  }
+]

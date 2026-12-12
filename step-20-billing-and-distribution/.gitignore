@@ -1,0 +1,8 @@
+# Cloudflare local files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example
+.cloudflare/
+node_modules/

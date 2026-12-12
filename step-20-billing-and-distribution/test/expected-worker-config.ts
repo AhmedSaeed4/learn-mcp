@@ -1,0 +1,112 @@
+function expectedWorker(
+  name: string,
+  workersDev: boolean,
+  d1: string,
+  kv: string,
+  sharedHyperdrive: string,
+  enterpriseHyperdrive: string,
+) {
+  return {
+    name,
+    entrypoint: "src/index.ts",
+    compatibilityDate: "2026-12-12",
+    compatibilityFlags: [],
+    workersDev,
+    previewUrls: false,
+    domains: [],
+    queueNamePrefix: name,
+    observability: {
+      redactQueryString: true,
+      logs: { enabled: true, headSamplingRate: 1, invocationLogs: false },
+      traces: { enabled: true, headSamplingRate: 1 },
+    },
+    bindings: {
+      AUTH_DB: { type: "d1", id: d1, name: `${name}-auth` },
+      TENANT_KV: { type: "kv", id: kv },
+      HYPERDRIVE: { type: "hyperdrive", id: sharedHyperdrive, hasLocalConnectionString: false },
+      HYPERDRIVE_ENTERPRISE: { type: "hyperdrive", id: enterpriseHyperdrive, hasLocalConnectionString: false },
+      AI: { type: "ai" },
+      QUEUE_NAME_PREFIX: { type: "text" },
+      ORDER_IMPORTS_QUEUE: { type: "queue", name: `${name}-order-imports` },
+      EVENTS_QUEUE: { type: "queue", name: `${name}-events` },
+      PORTAL_CONFIGURATION:{type:"text"},
+      DISTRIBUTION: { type: "text" },
+      STRIPE_SECRET_KEY: { type: "secret" },
+      STRIPE_WEBHOOK_SECRET: { type: "secret" },
+      COMPANY_CREDITS: { type: "durable-object", worker:name, exportName:"CompanyCredits" },
+      USER_STATE: { type: "durable-object", worker: name, exportName: "UserState" },
+      COMPANY_EVENTS: { type: "durable-object", worker: name, exportName: "CompanyEvents" },
+      SALES_REPORT_WORKFLOW: {
+        type: "workflow",
+        worker: name,
+        exportName: "SalesReportWorkflow",
+        name: `${name}-sales-report`,
+      },
+      BETTER_AUTH_SECRET: { type: "secret" },
+      REQUEST_STATE_HMAC_SECRET: { type: "secret" },
+    },
+    workerExports: {
+      CompanyCredits: { type: "durable-object", storage: "sqlite" },
+      UserState: { type: "durable-object", storage: "sqlite" },
+      CompanyEvents: { type: "durable-object", storage: "sqlite" },
+      SalesReportWorkflow: { type: "workflow", name: `${name}-sales-report` },
+    },
+    queueConsumers: [
+      {
+        type: "queue",
+        name: `${name}-order-imports`,
+        deadLetterQueue: `${name}-order-imports-dlq`,
+        maxBatchSize: 10,
+        maxBatchTimeout: 5,
+        maxRetries: 3,
+      },
+      {
+        type: "queue",
+        name: `${name}-order-imports-dlq`,
+        maxBatchSize: 10,
+        maxBatchTimeout: 5,
+        maxRetries: 10,
+        retryDelay: 60,
+      },
+      {
+        type: "queue",
+        name: `${name}-events`,
+        deadLetterQueue: `${name}-events-dlq`,
+        maxBatchSize: 10,
+        maxBatchTimeout: 5,
+        maxRetries: 3,
+      },
+      {
+        type: "queue",
+        name: `${name}-events-dlq`,
+        maxBatchSize: 10,
+        maxBatchTimeout: 5,
+        maxRetries: 10,
+        retryDelay: 60,
+      },
+    ],
+  };
+}
+
+export const expectedWorkerConfigs = {
+  production: expectedWorker(
+    "learn-mcp-step-20", true,
+    "ed484554-b1be-433d-9bff-f24bbff2a73f", "f47592d1ce1c4b7ba63db514498028fd",
+    "76d44b3d3edc4f97bdd50d8cb5c94e83", "706ed56f98f542fdb2346c9e21f2bc59",
+  ),
+  staging: expectedWorker(
+    "learn-mcp-step-20-staging", true,
+    "cae15f3c-bacb-4f49-bcea-1943e337e35e", "4602c8cf124a49f3a6c6480cacf43734",
+    "100284e269a54bb8af16835050c0a395", "b02a4341ad0b42bfaac16234a6a363af",
+  ),
+  development: expectedWorker(
+    "learn-mcp-step-20-dev", false,
+    "00000000-0000-4000-8000-000000000201", "00000000000000000000000000000201",
+    "00000000000000000000000000000202", "00000000000000000000000000000203",
+  ),
+  test: expectedWorker(
+    "learn-mcp-step-20-test", false,
+    "00000000-0000-4000-8000-000000000204", "00000000000000000000000000000204",
+    "00000000000000000000000000000205", "00000000000000000000000000000206",
+  ),
+};
