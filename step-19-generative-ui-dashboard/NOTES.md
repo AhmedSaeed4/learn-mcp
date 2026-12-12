@@ -32,6 +32,15 @@ For entering orders, I kept the same form every time. When I’m checking a cust
 
 Connect the live (production) link at the top in Claude or ChatGPT and sign in. Try “Show my booked sales for 2025 and the monthly trend together.” Then ask “Can I fill in a new order myself?”
 
+## How to Run Locally
+
+1. With Node.js 24 installed, open the `step-19-generative-ui-dashboard` folder and run `npm ci`.
+2. Use `.dev.vars.example` as a guide. Put the app settings and both `stockroom_app` connections in `.dev.vars`. Keep the development database owner connections in `.dev.vars.owner`. Use a separate Neon branch for `.dev.vars.test`. Keep all three files private and leave staging and production out of this setup.
+3. Set up the local sign-in database with `npx cf d1 migrations apply 00000000-0000-4000-8000-000000000191 --local --dir ./migrations`. Keep `--local` in the command.
+4. Run `npm run db:migrate:all` to prepare both development databases in Neon. Then run `npm run dev` and use the local address it prints with `/mcp` at the end.
+
+For a quick dashboard check, run `npm run check:dashboard`. For the full tests, prepare the separate test branch with `npm run db:migrate:all -- --test`, then run `npm test`.
+
 ## What I Tested
 
 - All 226 tests passed. I also ran `npm run check:dashboard`. All 20 practice questions and six extra checks passed.
