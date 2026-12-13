@@ -105,6 +105,9 @@ it("uses test Neon row locks, isolated routes and signed synthetic Stripe events
           expired = true;
         } else if (init?.method === "POST") {
           const key = new Headers(init.headers).get("Idempotency-Key")!;
+          expect(new URLSearchParams(String(init.body)).has("expires_at")).toBe(
+            false,
+          );
           if (!keys.has(key)) creates++;
           expired = false;
           keys.add(key);
@@ -669,3 +672,110 @@ it("replays a committed but undispatched report by ID and persists terminal fail
   );
   expect(row).toMatchObject({ status: "failed" });
 }, 90000);
+
+it("recovers legacy Checkout and retries identical requests at 31 and 59 minutes without a stale expiration", async () => {
+  const user = await signUpAndIssueToken({
+    name: "Delayed Checkout",
+    email: crypto.randomUUID() + "@stockroom.test",
+  });
+  const caller = (await resolveTenantContext(
+    env.AUTH_DB,
+    user.userId,
+    user.orgId,
+    crypto.randomUUID(),
+  ))!;
+  const fixture = { ...env, STRIPE_SECRET_KEY: "sk_test_fixture" };
+  const origin = "https://fixture.invalid";
+  const keys = [user.orgId, env.QUEUE_NAME_PREFIX];
+  const start = () => change(fixture, caller, "Pro", origin);
+  const ago = (minutes: number) => Date.now() - minutes * 60000;
+  const ageIntent = (minutes: number) =>
+    withTenantDb(env, caller, async (tx) => {
+      const result = await tx.query(
+        "UPDATE billing_accounts SET state=jsonb_set(state,'{intent,created}',to_jsonb($3::bigint)) WHERE org_id=$1 AND environment=$2 AND state ? 'intent'",
+        [...keys, ago(minutes)],
+      );
+      expect(result.rowCount).toBe(1);
+    });
+  await withTenantDb(env, caller, async (tx) => {
+    await tx.query(
+      "INSERT INTO billing_accounts(org_id,environment,state) VALUES($1,$2,$3)",
+      [
+        ...keys,
+        JSON.stringify({
+          attempt: 7,
+          intent: { plan: "Pro", origin, created: ago(45) },
+        }),
+      ],
+    );
+  });
+  const posts: { key: string; body: string }[] = [];
+  let status = "open";
+  let failures = 2;
+  let created = 0;
+  const prefix = "cs_test_" + crypto.randomUUID().replaceAll("-", "");
+  const mock = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async (input, init) => {
+      const endpoint = "https://api.stripe.com/v1/checkout/sessions";
+      expect(init?.redirect).toBe("manual");
+      if (init?.method === "POST") {
+        expect(String(input)).toBe(endpoint);
+        const key = new Headers(init.headers).get("Idempotency-Key")!;
+        const body = String(init.body);
+        expect(key).toBeTruthy();
+        expect(new URLSearchParams(body).has("expires_at")).toBe(false);
+        expect(new URLSearchParams(body).get("line_items[0][price]")).toBe(
+          plans.Pro.price,
+        );
+        posts.push({ key, body });
+        if (failures-- > 0)
+          return Response.json(
+            { error: { type: "rate_limit" } },
+            { status: 429 },
+          );
+        created++;
+        status = "open";
+      } else expect(String(input)).toBe(endpoint + "/" + prefix + created);
+      const id = prefix + created;
+      return Response.json({
+        id,
+        livemode: false,
+        mode: "subscription",
+        status,
+        payment_status: status === "complete" ? "paid" : "unpaid",
+        url:
+          status === "open" ? "https://checkout.stripe.com/c/pay/" + id : null,
+      });
+    });
+  try {
+    await expect(start()).rejects.toThrow("Stripe unavailable");
+    expect(posts[0]!.key).not.toBe(
+      [env.QUEUE_NAME_PREFIX, user.orgId, 7].join("-"),
+    );
+    await ageIntent(31);
+    await expect(start()).rejects.toThrow("Stripe unavailable");
+    await ageIntent(59);
+    const first = await start();
+    expect(first).toContain(prefix + "1");
+    expect(posts).toEqual([posts[0], posts[0], posts[0]]);
+    expect(await start()).toBe(first);
+    expect(created).toBe(1);
+    status = "expired";
+    failures = 1;
+    await expect(start()).rejects.toThrow("Stripe unavailable");
+    expect(posts[3]!.key).not.toBe(posts[0]!.key);
+    await ageIntent(24 * 60 + 1);
+    const links = await Promise.all([start(), start()]);
+    expect(links[0]).toContain(prefix + "2");
+    expect(links[1]).toEqual(links[0]);
+    expect(posts[4]!.key).not.toBe(posts[3]!.key);
+    status = "complete";
+    await expect(start()).rejects.toThrow("Pending reconciliation");
+    expect(posts).toHaveLength(5);
+    expect(created).toBe(2);
+    expect((await credits(env, user.orgId).snapshot()).plan).toBe("Free");
+  } finally {
+    mock.mockRestore();
+  }
+}, 240000);

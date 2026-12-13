@@ -136,7 +136,13 @@ interface Account extends Grant {
   attempt?: number;
   requested?: Plan;
   invoiceId?: string;
-  intent?: { plan: Plan; origin: string; created: number };
+  intent?: {
+    plan: Plan;
+    origin: string;
+    created: number;
+    // Absent on legacy requests that used an absolute expires_at.
+    request?: { key: string; params: Record<string, string> };
+  };
   portal?: { until: number; source: string; key: string };
   upgrade?: { item: string; end: number; fromInvoice: string };
 }
@@ -479,31 +485,30 @@ export function safeLink(url: string | undefined | null) {
 export function canManage(role: string) {
   return role === "admin" || role === "owner";
 }
-// Commit the selected price and return origin before contacting Checkout.
-// A retry must replay the original parameters even when the target has changed.
-async function openCheckout(
-  env: Env,
-  intent: NonNullable<Account["intent"]>,
-  key: string,
-) {
-  const origin = intent.origin;
-  return session.parse(
-    await api(
-      env,
-      "checkout/sessions",
-      {
+// Stripe starts its default 24-hour lifetime when it creates the session.
+// Persist the exact parameters before sending, including the selected price.
+function checkoutIntent(plan: Plan, origin: string, key: string) {
+  return {
+    plan,
+    origin,
+    created: Date.now(),
+    request: {
+      key,
+      params: {
         mode: "subscription",
         "payment_method_types[0]": "card",
-        "line_items[0][price]": plans[intent.plan].price,
+        "line_items[0][price]": plans[plan].price,
         "line_items[0][quantity]": "1",
         success_url: origin + "/billing/return",
         cancel_url: origin + "/billing/return",
-        expires_at: String(Math.floor(intent.created / 1000) + 3600),
       },
-      key,
-    ),
-  );
+    },
+  };
 }
+
+// Stop replaying before Stripe can prune the idempotency key.
+const checkoutReplayWindow = 23 * 60 * 60 * 1000;
+
 async function hostedUpgrade(env: Env, s: Sub, origin: string, key: string) {
   const config = env.PORTAL_CONFIGURATION;
   if (!/^bpc_[A-Za-z0-9]+$/.test(config))
@@ -593,26 +598,32 @@ export async function change(
       const attemptKey = () =>
         [env.QUEUE_NAME_PREFIX, caller.orgId, a.attempt ?? 0].join("-");
       if (!a.sub) {
-        if (a.intent) {
-          const intent = a.intent;
-          // Uncommitted sessions cannot have been linked to a caller. Expire the
-          // intent before reissuing with a new key outside the replay window.
-          if (Date.now() < intent.created + 60 * 60 * 1000) {
-            const checkout = await openCheckout(env, intent, attemptKey());
-            if (checkout.status !== "open" || !checkout.url)
-              throw Error("Pending reconciliation");
+        if (a.intent && !a.session) {
+          const { request, created, plan: requested } = a.intent;
+          if (request && Date.now() - created < checkoutReplayWindow) {
+            const checkout = session.parse(
+              await api(env, "checkout/sessions", request.params, request.key),
+            );
             a.session = checkout.id;
-            a.requested = intent.plan;
+            a.requested = requested;
             await bind(tx, keys, checkout.id, checkout.id);
             delete a.intent;
             await save(tx, keys, a);
-            if (plan === intent.plan) return safeLink(checkout.url);
+            // A replay can return a cached open response. Check current status
+            // after committing the binding, before handing out any URL.
             return false as const;
           }
+          // Legacy or stale unbound attempts never returned a URL: links are
+          // released only after the session reference transaction commits.
           delete a.intent;
           a.attempt = (a.attempt ?? 0) + 1;
+          if (plan === "Free") {
+            await save(tx, keys, a);
+            return undefined;
+          }
         }
         if (a.session) {
+          delete a.intent;
           const path = "checkout/sessions/" + identifier.parse(a.session);
           let prior = session.parse(await api(env, path));
           if (prior.id !== a.session) throw Error("Session mismatch");
@@ -633,7 +644,7 @@ export async function change(
           }
         }
         if (plan === "Free") throw Error("Already Free");
-        a.intent = { plan, origin, created: Date.now() };
+        a.intent = checkoutIntent(plan, origin, attemptKey() + "-checkout-v2");
         await save(tx, keys, a);
         return false as const;
       }
