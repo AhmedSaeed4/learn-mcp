@@ -991,6 +991,7 @@ describe("Step 18 durable sales report Workflow", () => {
         (s) => s.status === "refused",
         "the report to be refused",
       );
+      await instance.waitForStatus("complete");
       const output = await instance.getOutput();
       expect(output).toMatchObject({ published: false });
 
