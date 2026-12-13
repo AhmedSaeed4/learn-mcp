@@ -2,7 +2,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { worker } from "../../src/index";
 import { parseMcpResponse } from "../security/helpers";
 import { env } from "cloudflare:workers";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { credits } from "../../src/durable-objects/credits";
 import {
   costs,
@@ -15,6 +15,7 @@ import {
   listed,
 } from "../../src/billing/pricing";
 import {
+  api,
   canManage,
   verifySignature,
   transition,
@@ -613,4 +614,30 @@ it("prunes old settled receipts while keeping recent retries and unsettled work"
   );
   expect(rows).toEqual([{ id: "pending" }, { id: "recent" }]);
   expect(await ledger.snapshot()).toMatchObject({ reserved: 2, used: 4 });
+});
+
+it("accepts Stripe Checkout success and rejects redirects without following them", async () => {
+  const fixture = { ...env, STRIPE_SECRET_KEY: "sk_test_fixture" };
+  const checkout = { id: "cs_test_fixture", livemode: false };
+  const request = () => api(fixture, "checkout/sessions", { mode: "subscription" });
+  const mock = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    // Exercise workerd's Request constructor before returning the simulated response.
+    const req = new Request(url, init);
+    expect(req.redirect).toBe("manual");
+    expect(req.method).toBe("POST");
+    expect(req.url).toBe("https://api.stripe.com/v1/checkout/sessions");
+    return mock.mock.calls.length === 1
+      ? Response.json(checkout)
+      : Response.json(checkout, {
+          status: 307,
+          headers: { Location: "https://redirect.invalid/" },
+        });
+  });
+  try {
+    await expect(request()).resolves.toEqual(checkout);
+    await expect(request()).rejects.toThrow("Stripe unavailable");
+    expect(mock).toHaveBeenCalledTimes(2);
+  } finally {
+    mock.mockRestore();
+  }
 });

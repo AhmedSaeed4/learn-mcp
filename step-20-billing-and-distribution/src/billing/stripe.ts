@@ -184,7 +184,7 @@ export async function verifySignature(
   }
   return false;
 }
-async function api(
+export async function api(
   env: Env,
   path: string,
   params?: Record<string, string>,
@@ -194,7 +194,7 @@ async function api(
   if (!secret?.startsWith("sk_test_")) throw Error("Test credentials required");
   const response = await fetch("https://api.stripe.com/v1/" + path, {
     method: params ? "POST" : "GET",
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(8000),
     headers: {
       Authorization: "Bearer " + secret,
