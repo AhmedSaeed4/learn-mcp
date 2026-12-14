@@ -57,11 +57,11 @@ All 269 tests passed in the full run on a separate test database. The billing te
 | Where I tested | What I saw |
 | --- | --- |
 | Claude and ChatGPT on staging | Both blocked the dashboard when Stockroom Free Demo had 1 credit left. Both showed that it needed 3. [Claude limit](claude-limit.png) · [ChatGPT limit](chatgpt-limit.png) |
-| Claude on staging, before the change | I listed orders and opened the dashboard for kats. That used 4 credits. After the Stripe test payment, [Claude showed Pro with 1,996 left](claude.png). |
+| Claude on staging | I used all 100 Free credits, then upgraded Stockroom First Upgrade to Pro with a Stripe test payment. [Claude showed all 2,000 credits available](claude.png), with 0 used and 0 reserved. |
 | ChatGPT on staging, before the change | I upgraded Stockroom Free Demo through Stripe’s test checkout. [ChatGPT showed Pro with 1,901 left](chatgpt.png). |
 | Production | A separate test company started with 100 credits and had 97 after opening the dashboard. In Claude, I also checked Stockroom Limit Demo at zero credits. The plan panel still worked and the dashboard was blocked. |
 
-The [first successful GitHub release](https://github.com/AhmedSaeed4/learn-mcp/actions/runs/49176739124) passed the automated checks and deployed both sites. I tested the two Stripe upgrades on staging.
+After the [first release](https://github.com/AhmedSaeed4/learn-mcp/actions/runs/49176739124), I changed how credits work on the first paid upgrade. I tested the full 2,000-credit balance on staging. The [updated release](https://github.com/AhmedSaeed4/learn-mcp/actions/runs/49272315014) passed all four jobs. The production check signed in with a test account, checked the company and opened the sales dashboard. Stripe stayed in test mode.
 
 ## Reflection
 
