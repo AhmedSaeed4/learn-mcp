@@ -2,7 +2,7 @@
 
 <img src="assets/ranking-hero-2026-12-08-dark.png" alt="AI Examination Board. Official All Pakistan AI Talent Ranking: All Pakistan FDE and AI-Native Startup Founders Ranking. Pakistan’s proven AI builders for a global economy. Get deployed as an FDE, launch your AI-native startup, get hired. MCP Apps, Self Improving AI Workers, AI-Native Founders Academy, Universal AI Apps and AI-Native Unicorns, Certification Exams." width="100%">
 
-**Ranking snapshot: December 9, 2026, 9:15 PM (PKT).** Results from **The AI Examination Board**.
+**Ranking snapshot: December 13, 2026, 5:50 PM (PKT).** Results from **The AI Examination Board**.
 
 ## Current Ranking
 
@@ -17,25 +17,26 @@ The AI Examination Board reviewed each submitted fork step by step. The table sh
 | 5 | [Muhammad Ali](https://github.com/Ali-Gadit) | **925** | December 8, 2026 |
 | 6 | [Zeeshan Aziz](https://github.com/zeeshan080) | **910** | December 3, 2026 |
 | 6 | [Mahad Khan](https://github.com/Mahad-Khan907) | **910** | December 8, 2026 |
-| 8 | [Maryam Faizan](https://github.com/maryamfaizan53) | **885** | December 4, 2026 |
-| 8 | [Abu Bakar](https://github.com/abubakarzohaib141) | **885** | December 9, 2026 |
-| 10 | [Muhammad Soban Saud](https://github.com/Sobansaud) | **870** | December 8, 2026 |
-| 10 | [Alisha Zehra](https://github.com/alishazehra) | **870** | December 9, 2026 |
-| 12 | [Aimal Khan](https://github.com/aimal-khann) | **850** | December 8, 2026 |
-| 13 | [Syed Muhammad Anas](https://github.com/SaiyedMuhammadAnasMaududi) | **845** | December 8, 2026 |
-| 14 | [Taha Shabbir](https://github.com/taha12-ok) | **825** | December 8, 2026 |
-| 15 | [Talha Ali](https://github.com/talhaali-dev) | **820** | December 8, 2026 |
-| 15 | [Nimra Naz](https://github.com/nimranaz148) | **820** | December 9, 2026 |
-| 17 | [Quratulain Bilal](https://github.com/Quratulain-bilal) | **800**\* | December 1, 2026 |
-| 18 | [Muhammad Abdullah](https://github.com/abdullahN111) | **700** | December 8, 2026 |
-| 19 | [Syed Muhammad Abdullah Maududi](https://github.com/SaiyedAbdullah-127) | **680** | December 3, 2026 |
-| 20 | [Muhammad Imran](https://github.com/engrimran23) | **670** | December 8, 2026 |
+| 6 | [Muhammad Bin Zohaib](https://github.com/ProMBZ) | **910** | December 11, 2026 |
+| 9 | [Maryam Faizan](https://github.com/maryamfaizan53) | **885** | December 4, 2026 |
+| 9 | [Abu Bakar](https://github.com/abubakarzohaib141) | **885** | December 9, 2026 |
+| 11 | [Muhammad Soban Saud](https://github.com/Sobansaud) | **870** | December 8, 2026 |
+| 11 | [Alisha Zehra](https://github.com/alishazehra) | **870** | December 9, 2026 |
+| 13 | [Aimal Khan](https://github.com/aimal-khann) | **850** | December 8, 2026 |
+| 14 | [Syed Muhammad Anas](https://github.com/SaiyedMuhammadAnasMaududi) | **845** | December 8, 2026 |
+| 15 | [Taha Shabbir](https://github.com/taha12-ok) | **825** | December 8, 2026 |
+| 16 | [Talha Ali](https://github.com/talhaali-dev) | **820** | December 8, 2026 |
+| 16 | [Nimra Naz](https://github.com/nimranaz148) | **820** | December 9, 2026 |
+| 18 | [Quratulain Bilal](https://github.com/Quratulain-bilal) | **800**\* | December 1, 2026 |
+| 19 | [Muhammad Abdullah](https://github.com/abdullahN111) | **700** | December 8, 2026 |
+| 20 | [Syed Muhammad Abdullah Maududi](https://github.com/SaiyedAbdullah-127) | **680** | December 3, 2026 |
+| 21 | [Muhammad Imran](https://github.com/engrimran23) | **670** | December 8, 2026 |
 
 \* Quratulain was graded out of 10 (8/10), before the Board moved to grading out of 1000, so her ranking grade is shown as 800.
 
 **Special mention:** **Quratulain Bilal** was the first learner to submit the bootcamp. Read how she did it for $0 of new spending in [The Quratulain Zero-Cost AI Workflow](docs/quratulain-zero-cost-ai-workflow.md).
 
-Congratulations to all twenty. Every learner on this list built and deployed real remote MCP servers with sign-in and a multi-tenant database, and most took their work all the way to a capstone. You cannot learn to drive by reading about it, and these learners learned by building.
+Congratulations to all twenty-one. Every learner on this list built and deployed real remote MCP servers with sign-in and a multi-tenant database, and most took their work all the way to a capstone. You cannot learn to drive by reading about it, and these learners learned by building.
 
 > **Note (December 8, 2026):** an earlier list shared on December 8 did not match the feedback letters and treated missing videos differently for different learners. This ranking corrects both, so several ranks changed.
 
