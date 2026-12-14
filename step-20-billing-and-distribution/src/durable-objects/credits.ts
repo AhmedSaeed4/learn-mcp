@@ -141,7 +141,14 @@ export class CompanyCredits extends DurableObject<Env> {
       const now = Date.now(),
         a = this.account(now);
       if (grant.revision <= a.grant.revision) return;
-      if (grant.renewal > a.grant.renewal && grant.plan !== "Free") {
+      // A cycle boundary isolates old holds without revoking their jobs.
+      // A legacy paid projection without the marker must keep its spend.
+      const firstPurchase =
+        a.grant.plan === "Free" &&
+        !a.grant.firstPaidInvoice &&
+        !!grant.firstPaidInvoice;
+      const renewal = grant.renewal > a.grant.renewal;
+      if (grant.plan !== "Free" && (firstPurchase || renewal)) {
         a.cycle++;
         a.used = a.reserved = 0;
       }

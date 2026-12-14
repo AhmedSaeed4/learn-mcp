@@ -452,11 +452,23 @@ export async function webhook(request: Request, env: Env) {
       const result = transition(a, s, e.created);
       // Persist a one-use invoice claim under the same tenant lock as entitlement.
       if (result.invoiceId && result.invoiceId !== a.invoiceId) {
+        // The current plan alone cannot distinguish a first purchase from
+        // resubscription. Check immutable claims under the billing account lock.
+        const firstPurchase =
+          a.plan === "Free" &&
+          s.latest_invoice?.billing_reason === "subscription_create" &&
+          !(
+            await tx.query(
+              "SELECT 1 FROM billing_events WHERE org_id=$1 AND environment=$2 AND kind='entitlement' LIMIT 1",
+              keys,
+            )
+          ).rowCount;
         const claim = await tx.query(
           "INSERT INTO billing_events(org_id,environment,event_id,created,kind,reference) VALUES($1,$2,$3,$4,'entitlement',$5) ON CONFLICT DO NOTHING RETURNING event_id",
           [...keys, "invoice:" + result.invoiceId, e.created, s.id],
         );
         if (!claim.rowCount) return a;
+        if (firstPurchase) result.firstPaidInvoice = result.invoiceId;
       }
       await save(tx, keys, result);
       return result;

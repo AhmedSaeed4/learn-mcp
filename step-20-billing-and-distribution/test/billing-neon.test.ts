@@ -67,7 +67,9 @@ it("uses test Neon row locks, isolated routes and signed synthetic Stripe events
   ))!;
   expect(two.tier).toBe("enterprise");
   const suffix = crypto.randomUUID().replaceAll("-", "");
-  const id = "cs_test_" + suffix,
+  let cancelled = false,
+    initialInvoice = "in_initial";
+  let id = "cs_test_" + suffix,
     sub = "sub_" + suffix,
     customer = "cus_" + suffix;
   const secret = "whsec_" + suffix;
@@ -78,6 +80,7 @@ it("uses test Neon row locks, isolated routes and signed synthetic Stripe events
     STRIPE_WEBHOOK_SECRET: secret,
   };
   const keys = new Set<string>();
+  let paymentCaptured = false;
   let expired = false,
     expires = 0;
   const portalKeys = new Set<string>();
@@ -126,7 +129,7 @@ it("uses test Neon row locks, isolated routes and signed synthetic Stripe events
           customer,
           subscription: sub,
           status: expired ? "expired" : complete ? "complete" : "open",
-          payment_status: complete ? "paid" : "unpaid",
+          payment_status: complete && paymentCaptured ? "paid" : "unpaid",
         });
       }
       const params = new URLSearchParams(String(init?.body));
@@ -195,12 +198,12 @@ it("uses test Neon row locks, isolated routes and signed synthetic Stripe events
         id: sub,
         customer,
         livemode: false,
-        status: "active",
+        status: cancelled ? "canceled" : "active",
         cancel_at_period_end: ending,
         schedule,
         pending_update: pending ? {} : null,
         latest_invoice: {
-          id: team ? "in_test" : voided ? "in_void" : "in_initial",
+          id: team ? "in_test" : voided ? "in_void" : initialInvoice,
           customer,
           currency: "usd",
           parent: {
@@ -210,7 +213,7 @@ it("uses test Neon row locks, isolated routes and signed synthetic Stripe events
           lines: {
             data: [
               {
-                invoice: team ? "in_test" : "in_initial",
+                invoice: team ? "in_test" : initialInvoice,
                 amount: team ? 1500 : 1900,
                 pricing: { price_details: { price: price.price } },
                 parent: {
@@ -322,6 +325,11 @@ it("uses test Neon row locks, isolated routes and signed synthetic Stripe events
       orgId: b.orgId,
       dbBinding: "HYPERDRIVE_ENTERPRISE",
     });
+    expect(await ledger.reserve("free-spend", "read", 98, 0, cycle, null)).toBe(
+      "ok",
+    );
+    await ledger.settle("free-spend", 98);
+    expect((await ledger.snapshot()).remaining).toBe(0);
     complete = true;
     await expect(start()).rejects.toThrow("Pending reconciliation");
     expect(creates).toBe(3);
@@ -341,6 +349,14 @@ it("uses test Neon row locks, isolated routes and signed synthetic Stripe events
     expect((await credits(env, a.orgId).snapshot()).plan).toBe("Free");
     expect(await send({ ...event, api_version: "2024-06-20" })).toBe(400);
     expect(await send({ ...event, livemode: true })).toBe(400);
+    expect(await send({ ...event, id: event.id + "unpaid" })).toBe(204);
+    expect(await ledger.snapshot()).toMatchObject({
+      plan: "Free",
+      used: 100,
+      remaining: 0,
+      cycle,
+    });
+    paymentCaptured = true;
     expect(await send(event)).toBe(204);
     expect(await send(event)).toBe(204);
     expect(
@@ -349,8 +365,17 @@ it("uses test Neon row locks, isolated routes and signed synthetic Stripe events
     expect(await credits(env, a.orgId).snapshot()).toMatchObject({
       plan: "Pro",
       revision: 1,
-      remaining: 1998,
+      remaining: 2000,
+      used: 0,
+      reserved: 0,
+      cycle: cycle + 1,
     });
+    expect(
+      await ledger.reserve("paid-spend", "write", 2, 1, cycle + 1, null),
+    ).toBe("ok");
+    await ledger.settle("paid-spend", 2);
+    expect(await send(event)).toBe(204);
+    expect((await ledger.snapshot()).remaining).toBe(1998);
     expect((await credits(env, b.orgId).snapshot()).plan).toBe("Free");
     await withTenantDb(testEnv, one, async (tx) => {
       expect(
@@ -471,7 +496,7 @@ it("uses test Neon row locks, isolated routes and signed synthetic Stripe events
       plan: "Team",
       used: 2,
       remaining: 9998,
-      cycle,
+      cycle: cycle + 1,
     });
     await switchTo("Pro");
     expect(
@@ -503,6 +528,42 @@ it("uses test Neon row locks, isolated routes and signed synthetic Stripe events
       ending: true,
       plan: "Team",
       remaining: 9998,
+    });
+    cancelled = true;
+    expect(
+      await send({
+        ...event,
+        id: event.id + "deleted",
+        type: "customer.subscription.deleted",
+        data: { object: { id: sub, livemode: false } },
+      }),
+    ).toBe(204);
+    expect(await ledger.snapshot()).toMatchObject({
+      plan: "Free",
+      used: 2,
+      remaining: 98,
+    });
+    cancelled = false;
+    ending = false;
+    team = false;
+    complete = false;
+    id += "again";
+    sub += "again";
+    initialInvoice = "in_again";
+    expect(await start()).toContain(id);
+    complete = true;
+    expect(
+      await send({
+        ...event,
+        id: event.id + "again",
+        data: { object: { id, livemode: false } },
+      }),
+    ).toBe(204);
+    expect(await ledger.snapshot()).toMatchObject({
+      plan: "Pro",
+      used: 2,
+      remaining: 1998,
+      cycle: cycle + 1,
     });
     expect((await credits(env, b.orgId).snapshot()).plan).toBe("Free");
   } finally {

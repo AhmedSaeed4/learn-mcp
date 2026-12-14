@@ -69,6 +69,7 @@ export interface Grant {
   failed: boolean;
   generation: number;
   renewal: number;
+  firstPaidInvoice?: string;
   scheduled?: Plan;
 }
 export function freeGrant(): Grant {
