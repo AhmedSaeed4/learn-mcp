@@ -1,5 +1,7 @@
 Live /mcp URL: https://learn-mcp-step-18.ahmadmakesthings.workers.dev/mcp
 
+Staging (for testing) - https://learn-mcp-step-18-staging.ahmadmakesthings.workers.dev/mcp
+
 ## What I Built
 
 - Updated `cloudflare.config.ts` to use `cf` 1.0 modes (`development`, `test`, `staging`, and `production`) so Staging (`learn-mcp-step-18-staging`) and Production (`learn-mcp-step-18`) run as completely isolated Workers with their own D1, KV, dual Hyperdrives, Queues + DLQs, Workflow, Durable Objects, and Worker secrets.
@@ -28,6 +30,8 @@ Live /mcp URL: https://learn-mcp-step-18.ahmadmakesthings.workers.dev/mcp
 4. Run `npm run dev` locally, `npm test` for the full suite, and `npm run build:staging` / `npm run deploy:staging` or `npm run build:production` / `npm run deploy:production` (or push to `main` for the gated CI pipeline).
 
 ## Testing & Verification
+
+[GitHub run #2](https://github.com/AhmedSaeed4/learn-mcp/actions/runs/48817941979) passed the offline and database tests, then deployed to staging and production. [View the deployment screenshot](deployment.png).
 
 - **Automated checks:** `bash scripts/check-architecture.sh` (`A1–A5`), `npm run typecheck`, Staging and Production `cf build` + `--dry-run`, `eval:retrieval` (`10/10` + `2/2`), `npm run evals` (clean skip), and **223 / 223** Vitest tests across **26** files (`108` unit, `56` tenancy-unit, plus full Neon integration) all passed.
 - **Live cross-client verification:** `claude.ai` Production (`production-kats`, `claude.png`, `claude-2.png`) rendered all 4 widgets and tested confirmations/search/reports; `Claude Desktop` Free plan (`claude-desktop.png`) connected natively and rendered the Orders Table; `ChatGPT` passed Staging (`18/18` + `find_products`) and Production (`14/14`, `chatgpt.png`). Full results are in `evals/manual-results.md`.
