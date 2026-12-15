@@ -90,11 +90,11 @@ jobs:
         run: npm run test:tenancy-unit
       - name: Staging build check (no cloud auth)
         env:
-          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN || 'foodninja2069' }}
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: foodninja2069
         run: npm run build:staging
       - name: Production build check (no cloud auth)
         env:
-          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN || 'foodninja2069' }}
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: foodninja2069
         run: npm run build:production
 
   neon-integration:
