@@ -1,0 +1,264 @@
+name: Step 21 - Stockroom Inventory
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "step-21-capstone-mcp-app/**"
+      - ".github/workflows/step-21-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "step-21-capstone-mcp-app/**"
+      - ".github/workflows/step-21-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: step-21-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: step-21-capstone-mcp-app
+
+jobs:
+  changes:
+    name: Detect doc-only edits
+    runs-on: ubuntu-latest
+    outputs:
+      code_changed: ${{ steps.detect.outputs.code_changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: detect
+        working-directory: .
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BASE="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED=$(git diff --name-only "$BASE" "$GITHUB_SHA" -- step-21-capstone-mcp-app .github/workflows/step-21-ci.yml)
+          if [ -z "$CHANGED" ]; then
+            echo "code_changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          NON_DOC=$(echo "$CHANGED" | grep -vE '(\.md$|^step-21-capstone-mcp-app/(evals/|evidence/|screenshots/|[^/]+\.(png|jpg|webp|mp4)$))' || true)
+          if [ -z "$NON_DOC" ]; then
+            echo "Doc-only Step 21 change detected; deploy jobs will be skipped."
+            echo "code_changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  offline:
+    name: Offline checks, widgets, eval schema, and dry-run builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: step-21-capstone-mcp-app/package-lock.json
+      - run: npm ci
+      - name: Verify README checksum unchanged
+        run: |
+          ACTUAL=$(sed 's/\r$//' README.md | sha256sum | awk '{print toupper($1)}')
+          EXPECTED="3923948FFD0962AC899AC2488A9BD4E07558D1D0F2EF81465CD8E65E4D55CA25"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "Step 21 README.md checksum mismatch: $ACTUAL != $EXPECTED"
+            exit 1
+          fi
+      - name: Architecture boundaries (A1-A5)
+        run: node scripts/check-architecture.mjs
+      - name: Validate 25-prompt eval suite and tool catalogue
+        run: npm run evals:validate
+      - name: Build widgets and run TypeScript 7 checks
+        run: npm run typecheck
+      - name: Offline pure-Node unit tests
+        run: npm run test:unit
+      - name: Offline Workers-runtime tenancy, Queue & Workflow unit tests
+        run: npm run test:tenancy-unit
+      - name: Staging build check (no cloud auth)
+        env:
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN || 'foodninja2069' }}
+        run: npm run build:staging
+      - name: Production build check (no cloud auth)
+        env:
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN || 'foodninja2069' }}
+        run: npm run build:production
+
+  neon-integration:
+    name: Guarded isolated Neon integration suite
+    needs: [changes, offline]
+    if: >-
+      needs.changes.outputs.code_changed == 'true' &&
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: step-21-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: step-21-capstone-mcp-app/package-lock.json
+      - run: npm ci
+      - name: Apply Neon schema migrations to isolated test branch
+        env:
+          STOCKROOM_TEST_CI: "1"
+          TEST_OWNER_DATABASE_URL: ${{ secrets.TEST_OWNER_DATABASE_URL }}
+          TEST_CONNECTOR_DATABASE_URL: ${{ secrets.TEST_CONNECTOR_DATABASE_URL }}
+          TEST_FORBIDDEN_DEV_HOSTS: ${{ vars.TEST_FORBIDDEN_DEV_HOSTS || 'ep-dry-voice-aviqzedh.c-11.us-east-1.aws.neon.tech,ep-rapid-lab-avry6l1h.c-11.us-east-1.aws.neon.tech,ep-lucky-smoke-avhchyeg.c-11.us-east-1.aws.neon.tech' }}
+        run: npm run db:migrate -- --test
+      - name: Run full Workers-runtime + Neon Postgres integration suite
+        env:
+          STOCKROOM_TEST_CI: "1"
+          TEST_OWNER_DATABASE_URL: ${{ secrets.TEST_OWNER_DATABASE_URL }}
+          TEST_CONNECTOR_DATABASE_URL: ${{ secrets.TEST_CONNECTOR_DATABASE_URL }}
+          TEST_FORBIDDEN_DEV_HOSTS: ${{ vars.TEST_FORBIDDEN_DEV_HOSTS || 'ep-dry-voice-aviqzedh.c-11.us-east-1.aws.neon.tech,ep-rapid-lab-avry6l1h.c-11.us-east-1.aws.neon.tech,ep-lucky-smoke-avhchyeg.c-11.us-east-1.aws.neon.tech' }}
+        run: npm test
+
+  staging:
+    name: Migrate, deploy, and smoke-check staging
+    needs: [changes, offline, neon-integration]
+    if: >-
+      needs.changes.outputs.code_changed == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: step-21-staging
+    permissions:
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: step-21-capstone-mcp-app/package-lock.json
+      - run: npm ci
+      - name: Verify current main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+      - name: Validate smoke configuration before migrations
+        env:
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          STOCKROOM_SMOKE_ORG: ${{ vars.STOCKROOM_SMOKE_ORG }}
+          STOCKROOM_SMOKE_WAREHOUSE: ${{ vars.STOCKROOM_SMOKE_WAREHOUSE }}
+          STOCKROOM_SMOKE_EMAIL: ${{ secrets.STOCKROOM_SMOKE_EMAIL }}
+          STOCKROOM_SMOKE_PASSWORD: ${{ secrets.STOCKROOM_SMOKE_PASSWORD }}
+        run: npm run smoke -- staging --check-config
+      - name: Require provisioned staging Worker and runtime bindings
+        env:
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/staging-guard.ts
+      - name: Apply D1 auth migrations to learn-mcp-step-21-staging-auth
+        env:
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx cf d1 migrations apply 555d00e8-284a-44b4-b31c-efce4db8326c --dir migrations --mode staging
+      - name: Apply Neon schema migrations to staging branch
+        env:
+          OWNER_DATABASE_URL: ${{ secrets.STAGING_OWNER_DATABASE_URL }}
+        run: npm run db:migrate -- --staging --confirm-endpoint ep-rapid-lab-avry6l1h.c-11.us-east-1.aws.neon.tech
+      - name: Build and deploy staging Worker (learn-mcp-step-21-staging)
+        env:
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          STOCKROOM_RELEASE_MODE: staging
+        run: |
+          npm run build:staging
+          npm run deploy:staging
+      - name: Mint fresh read-only token and verify staging /mcp
+        env:
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          STOCKROOM_SMOKE_ORG: ${{ vars.STOCKROOM_SMOKE_ORG }}
+          STOCKROOM_SMOKE_WAREHOUSE: ${{ vars.STOCKROOM_SMOKE_WAREHOUSE }}
+          STOCKROOM_SMOKE_EMAIL: ${{ secrets.STOCKROOM_SMOKE_EMAIL }}
+          STOCKROOM_SMOKE_PASSWORD: ${{ secrets.STOCKROOM_SMOKE_PASSWORD }}
+        run: npm run smoke -- staging
+
+  production:
+    name: Manual approval gate, migrate, deploy, and smoke-check production
+    needs: [changes, staging]
+    if: >-
+      needs.changes.outputs.code_changed == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch'))
+    runs-on: ubuntu-latest
+    environment: step-21-production
+    permissions:
+      actions: read
+      contents: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: step-21-capstone-mcp-app/package-lock.json
+      - run: npm ci
+      - name: Verify current main commit and production review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e 'any(.[]; .state == "approved" and any(.environments[]; .name == "step-21-production"))' >/dev/null
+      - name: Validate smoke configuration before migrations
+        env:
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          STOCKROOM_SMOKE_ORG: ${{ vars.STOCKROOM_SMOKE_ORG }}
+          STOCKROOM_SMOKE_WAREHOUSE: ${{ vars.STOCKROOM_SMOKE_WAREHOUSE }}
+          STOCKROOM_SMOKE_EMAIL: ${{ secrets.STOCKROOM_SMOKE_EMAIL }}
+          STOCKROOM_SMOKE_PASSWORD: ${{ secrets.STOCKROOM_SMOKE_PASSWORD }}
+        run: npm run smoke -- production --check-config
+      - name: Apply D1 auth migrations to learn-mcp-step-21-auth
+        env:
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx cf d1 migrations apply d09385bd-4afc-4174-b753-28c1b106ce92 --dir migrations --mode production
+      - name: Apply Neon schema migrations to production branch
+        env:
+          OWNER_DATABASE_URL: ${{ secrets.PRODUCTION_OWNER_DATABASE_URL }}
+        run: npm run db:migrate -- --production --confirm-endpoint ep-lucky-smoke-avhchyeg.c-11.us-east-1.aws.neon.tech
+      - name: Build and deploy exact reviewed commit to learn-mcp-step-21
+        env:
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          STOCKROOM_RELEASE_MODE: production
+          STOCKROOM_APPROVED_SHA: ${{ github.sha }}
+        run: |
+          npm run build:production
+          npm run deploy:production
+      - name: Mint fresh post-approval read-only token and verify production /mcp
+        env:
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          STOCKROOM_SMOKE_ORG: ${{ vars.STOCKROOM_SMOKE_ORG }}
+          STOCKROOM_SMOKE_WAREHOUSE: ${{ vars.STOCKROOM_SMOKE_WAREHOUSE }}
+          STOCKROOM_SMOKE_EMAIL: ${{ secrets.STOCKROOM_SMOKE_EMAIL }}
+          STOCKROOM_SMOKE_PASSWORD: ${{ secrets.STOCKROOM_SMOKE_PASSWORD }}
+        run: npm run smoke -- production

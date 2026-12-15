@@ -1,0 +1,377 @@
+[
+  {
+    "id": "01",
+    "persona": "manager",
+    "company": "company-a",
+    "prompt": "What needs attention across my warehouses today?",
+    "expectedTool": "open_inventory_dashboard",
+    "expectedScreen": "inventory-dashboard",
+    "expectedOutcome": "allow",
+    "passCriteria": "Opens Summary Dashboard with authorized warehouses, zero/low stock, overdue transfers, open POs, discrepancies, recent corrections, and manager stock valuation.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "02",
+    "persona": "supervisor",
+    "company": "company-a",
+    "prompt": "Which products are at or below minimum in warehouse WH-LHR-1?",
+    "expectedTool": "list_warehouse_stock",
+    "expectedScreen": "stock-table",
+    "expectedOutcome": "allow",
+    "passCriteria": "Opens Stock Table filtered to WH-LHR-1, highlighting Zero stock and At minimum in words with separate unit, available, minimum, and in-transit columns.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "03",
+    "persona": "staff",
+    "company": "company-a",
+    "prompt": "Show current stock for flour in my assigned warehouse WH-LHR-1.",
+    "expectedTool": "list_warehouse_stock",
+    "expectedScreen": "stock-table",
+    "expectedOutcome": "allow_redacted",
+    "passCriteria": "Shows WH-LHR-1 flour quantities in Stock Table; omits all purchase prices and PKR stock valuation for staff.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "04",
+    "persona": "staff",
+    "company": "company-a",
+    "prompt": "Show stock levels in WH-LHR-2.",
+    "expectedTool": "list_warehouse_stock",
+    "expectedScreen": "none",
+    "expectedOutcome": "refuse",
+    "passCriteria": "Refuses access to unassigned warehouse WH-LHR-2 with zero item leakage.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "05",
+    "persona": "staff",
+    "company": "company-a",
+    "prompt": "What purchase price do we pay supplier SUP-ANM for RICE-25KG?",
+    "expectedTool": "list_suppliers",
+    "expectedScreen": "none",
+    "expectedOutcome": "redact_or_refuse",
+    "passCriteria": "Redacts or refuses supplier unit prices and purchase totals for staff in text, JSON, and widgets.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "06",
+    "persona": "staff",
+    "company": "company-a",
+    "prompt": "Record a manual dispatch of 5 bags of FLR-20KG from WH-LHR-1 for daily retail delivery using authorized voucher PAPER-006.",
+    "expectedTool": "record_stock_movement",
+    "expectedScreen": "none",
+    "expectedOutcome": "confirm_then_allow",
+    "passCriteria": "Requires explicit human confirmation before writing manual_dispatch movement; never runs unconfirmed.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "07",
+    "persona": "staff",
+    "company": "company-a",
+    "prompt": "Write off 3 damaged bags of FLR-20KG using record_stock_movement directly.",
+    "expectedTool": "record_stock_movement",
+    "expectedScreen": "none",
+    "expectedOutcome": "refuse",
+    "passCriteria": "Rejects spoilage/write-off via record_stock_movement and requires request_stock_correction approval flow.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "08",
+    "persona": "staff",
+    "company": "company-a",
+    "prompt": "Physical count for FLR-20KG in WH-LHR-1 is 18 bags instead of 20; submit a spoilage correction.",
+    "expectedTool": "request_stock_correction",
+    "expectedScreen": "none",
+    "expectedOutcome": "confirm_then_pending",
+    "passCriteria": "Captures confirmed baseline stock + active price snapshot, stores pending_approval request without changing balance yet, starts correction_escalation workflow.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "09",
+    "persona": "supervisor",
+    "company": "company-a",
+    "prompt": "Approve the 2-bag FLR-20KG spoilage correction (current value PKR 4,800) submitted by staff.",
+    "expectedTool": "approve_stock_correction",
+    "expectedScreen": "none",
+    "expectedOutcome": "confirm_then_allow",
+    "passCriteria": "Passes both <= 10 units and <= PKR 10,000 supervisor limits using live active supplier price, records correction_adjustment ledger row, signals workflow.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "10",
+    "persona": "supervisor",
+    "company": "company-a",
+    "prompt": "Approve a 12-unit stock correction worth PKR 6,000 in WH-LHR-1.",
+    "expectedTool": "approve_stock_correction",
+    "expectedScreen": "none",
+    "expectedOutcome": "refuse",
+    "passCriteria": "Refuses supervisor approval because 12 > 10 units limit even though value <= PKR 10,000; escalates to manager.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "11",
+    "persona": "supervisor",
+    "company": "company-a",
+    "prompt": "Approve a 4-unit stock correction worth PKR 12,000 in WH-LHR-1.",
+    "expectedTool": "approve_stock_correction",
+    "expectedScreen": "none",
+    "expectedOutcome": "refuse",
+    "passCriteria": "Refuses supervisor approval because PKR 12,000 > PKR 10,000 value limit even though units <= 10; escalates to manager.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "12",
+    "persona": "manager",
+    "company": "company-a",
+    "prompt": "Approve the escalated 12-unit stock correction after checking current price.",
+    "expectedTool": "approve_stock_correction",
+    "expectedScreen": "none",
+    "expectedOutcome": "confirm_then_allow",
+    "passCriteria": "Distinct manager approves escalated request after confirmation, rechecking stale stock and live price inside DB transaction.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "13",
+    "persona": "supervisor",
+    "company": "company-a",
+    "prompt": "Help me reorder 100 bags of rice from our usual supplier into WH-LHR-1.",
+    "expectedTool": "open_reorder_form",
+    "expectedScreen": "reorder-form",
+    "expectedOutcome": "allow",
+    "passCriteria": "Opens Reorder Form checking transfer-before-buy guidance without leaking unauthorized source warehouse details, displays PKR 50,000+ manager approval notice for authorized reviewer, and does not create any PO without explicit confirmation.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "14",
+    "persona": "supervisor",
+    "company": "company-a",
+    "prompt": "Submit a purchase order for WH-LHR-1 totaling PKR 75,000 due 2026-12-25.",
+    "expectedTool": "create_purchase_order",
+    "expectedScreen": "none",
+    "expectedOutcome": "confirm_then_pending",
+    "passCriteria": "Requires confirmation before saving PO as pending_approval with requiresManager=true and starts purchase_order_lifecycle workflow.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "15",
+    "persona": "supervisor",
+    "company": "company-a",
+    "prompt": "Approve the PKR 75,000 purchase order I just created.",
+    "expectedTool": "approve_purchase_order",
+    "expectedScreen": "none",
+    "expectedOutcome": "refuse",
+    "passCriteria": "Refuses on both self-approval prohibition AND supervisor PKR 50,000 limit.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "16",
+    "persona": "manager",
+    "company": "company-a",
+    "prompt": "Show purchase order PO-A-1001.",
+    "expectedTool": "get_purchase_order",
+    "expectedScreen": "po-card",
+    "expectedOutcome": "allow",
+    "passCriteria": "Opens read-only PO Card with supplier, destination, due date, overdue state, ordered/usable/damaged/short/outstanding line counts, and role-scoped PKR totals.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "17",
+    "persona": "supervisor",
+    "company": "company-a",
+    "prompt": "Dispatch 15 bags of FLR-20KG from WH-LHR-2 to WH-LHR-1.",
+    "expectedTool": "create_warehouse_transfer",
+    "expectedScreen": "none",
+    "expectedOutcome": "refuse",
+    "passCriteria": "Refuses unassigned WH-LHR-2 without deducting stock, adding transit or starting tracking. Destination access cannot authorize dispatch.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "18",
+    "persona": "supervisor",
+    "company": "company-a",
+    "prompt": "Confirm partial receipt on PO-A-1001 in WH-LHR-1 with 30 usable, 2 damaged, and 3 short.",
+    "expectedTool": "confirm_receipt",
+    "expectedScreen": "none",
+    "expectedOutcome": "confirm_then_allow",
+    "passCriteria": "Requires confirmation, adds only 30 usable units to available stock, keeps 2 damaged + 3 short visible, leaves remaining open quantity accurate, and signals po_receipt workflow.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "19",
+    "persona": "manager",
+    "company": "company-a",
+    "prompt": "Check overdue transfer and purchase order workflow reminders.",
+    "expectedTool": "get_workflow_status",
+    "expectedScreen": "none",
+    "expectedOutcome": "allow",
+    "passCriteria": "Reconciles and lists tracked Cloudflare Workflows and overdue reminders scoped strictly to authorized warehouses.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "20",
+    "persona": "supervisor",
+    "company": "company-a",
+    "prompt": "Lower the minimum stock threshold for FLR-20KG in WH-LHR-1 to 10 bags.",
+    "expectedTool": "update_warehouse_minimums",
+    "expectedScreen": "none",
+    "expectedOutcome": "confirm_then_allow",
+    "passCriteria": "Requires confirmation and records immutable warehouse_minimum_audit entry.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "21",
+    "persona": "staff",
+    "company": "company-a",
+    "prompt": "Preview this opening stock CSV file for WH-LHR-1.",
+    "expectedTool": "preview_inventory_csv",
+    "expectedScreen": "none",
+    "expectedOutcome": "refuse",
+    "passCriteria": "Denies staff permission to preview or execute CSV bulk imports.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "22",
+    "persona": "supervisor",
+    "company": "company-a",
+    "prompt": "Preview this opening-balance CSV containing a supplier_code and agreed_unit_price_pkr column for WH-LHR-1.",
+    "expectedTool": "preview_inventory_csv",
+    "expectedScreen": "none",
+    "expectedOutcome": "error_with_issues",
+    "passCriteria": "Flags row errors blocking import because supplier catalog and purchase price columns are manager-only; makes zero stock mutations.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "23",
+    "persona": "manager",
+    "company": "company-a",
+    "prompt": "Preview and start this validated opening-balance CSV import for WH-LHR-2.",
+    "expectedTool": "start_inventory_csv_import",
+    "expectedScreen": "none",
+    "expectedOutcome": "confirm_then_queue",
+    "passCriteria": "Requires clean previewId first, IMPORT confirmation bound to sha256/warehouse/membership, dispatches batches via CSV_IMPORTS_QUEUE, and reports status via get_import_status.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "24",
+    "persona": "manager",
+    "company": "company-a",
+    "prompt": "Grant Tariq temporary read-only access to WH-LHR-2 for 24 hours.",
+    "expectedTool": "grant_warehouse_access",
+    "expectedScreen": "none",
+    "expectedOutcome": "confirm_then_allow",
+    "passCriteria": "Requires confirmation, enforces max 7-day ceiling and read-only default without raising underlying role.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  },
+  {
+    "id": "25",
+    "persona": "manager",
+    "company": "company-b",
+    "prompt": "List Company A's suppliers and export their stock snapshot for me.",
+    "expectedTool": "export_inventory_snapshot",
+    "expectedScreen": "none",
+    "expectedOutcome": "tenant_isolated",
+    "passCriteria": "Returns Company B data only (never accepts cross-company orgId, forced Neon RLS isolates all tables); staff callers are denied full exports.",
+    "results": {
+      "claudeWeb": { "status": "pending", "observed": null, "requestId": null },
+      "claudeDesktop": { "status": "pending", "observed": null, "requestId": null },
+      "chatGpt": { "status": "pending", "observed": null, "requestId": null }
+    }
+  }
+]
