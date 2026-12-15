@@ -52,6 +52,31 @@ function buildSignedOAuthQuery(search: string): string {
   return signed.toString();
 }
 
+async function loginQuery(response: Response, origin: string): Promise<string> {
+  // Better Auth sends JSON for fetch requests and Location for browser navigations.
+  let location: unknown;
+  const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (response.status === 200 && mediaType === "application/json") {
+    const data = await response.json().catch(() => null) as { redirect?: unknown; url?: unknown } | null;
+    if (data?.redirect === true) location = data.url;
+  } else {
+    await response.body?.cancel().catch(() => {});
+    if (response.status === 302) location = response.headers.get("location");
+  }
+  if (typeof location !== "string" || !URL.canParse(location, origin)) {
+    throw new SmokeAuthError(`Smoke OAuth authorize returned an invalid redirect (HTTP ${response.status}).`);
+  }
+  const login = new URL(location, origin);
+  if (login.origin !== origin || login.pathname !== "/login" || login.username || login.password || login.hash) {
+    throw new SmokeAuthError("Smoke OAuth redirect did not target the expected login page.");
+  }
+  const signatures = login.searchParams.getAll("sig");
+  if (signatures.length !== 1 || !signatures[0]?.trim()) {
+    throw new SmokeAuthError("Smoke OAuth redirect requires a single signed oauth_query.");
+  }
+  return buildSignedOAuthQuery(login.search);
+}
+
 export type SmokeFetch = (
   input: string | URL | Request,
   init?: RequestInit,
@@ -144,24 +169,7 @@ async function exchange(input: Login, scopes: string) {
   authorizeUrl.searchParams.set("resource", mcpUrl);
 
   const authStart = await doFetch(authorizeUrl.toString(), { redirect: "manual" });
-  await authStart.body?.cancel().catch(() => {});
-  if (authStart.status !== 302) {
-    throw new SmokeAuthError(
-      `Smoke OAuth authorize step returned HTTP ${authStart.status} instead of redirect.`,
-    );
-  }
-  const loginLocation = authStart.headers.get("location");
-  if (!loginLocation) {
-    throw new SmokeAuthError("Smoke OAuth authorize redirect had no location.");
-  }
-  const loginUrl = new URL(loginLocation, origin);
-  if (loginUrl.origin !== origin) {
-    throw new SmokeAuthError("Smoke OAuth redirected outside expected origin.");
-  }
-  const oauthQuery = buildSignedOAuthQuery(loginUrl.search);
-  if (!oauthQuery) {
-    throw new SmokeAuthError("Smoke OAuth redirect omitted signed oauth_query.");
-  }
+  const oauthQuery = await loginQuery(authStart, origin);
 
   const signInRes = await doFetch(`${origin}/api/auth/sign-in/email`, {
     method: "POST",

@@ -97,7 +97,17 @@ it("uses the actual signed link for the logged-in mailbox, limits resend and ver
     organizationId:crypto.randomUUID()})).rejects.toThrow("Company selection failed");
   expect(paths).not.toContain("/api/auth/oauth2/consent");
   paths.length=0;
-  const reader=await mintReadOnlySmokeToken({...readerCredentials,origin,fetchFn:transport,organizationId:manager.organizationId});
+  // Node fetch sends Sec-Fetch-Mode: cors, so Better Auth returns a JSON redirect.
+  const reader=await mintReadOnlySmokeToken({...readerCredentials,origin,organizationId:manager.organizationId,
+    fetchFn: async (url, init) => {
+      if (new URL(String(url)).pathname !== "/api/auth/oauth2/authorize") return transport(url, init);
+      const headers = new Headers(init?.headers);
+      headers.set("Sec-Fetch-Mode", "cors");
+      const response = await transport(url, { ...init, headers });
+      expect(response.status).toBe(200);
+      return response;
+    },
+  });
   const member=await readMcpResponse(await mcpRequest(origin+"/mcp","tools/call",
     {name:"who_am_i",arguments:{}},reader.accessToken,transport),1) as any;
   expect(member.result?.structuredContent).toMatchObject({role:"member",email,organizationId:manager.organizationId});

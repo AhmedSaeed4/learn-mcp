@@ -257,7 +257,37 @@ function buildJwtFixture(claims: Record<string, unknown>): string {
   );
 }
 
-it("mints a fresh short-lived read-only smoke token via OAuth PKCE and refuses wrong audiences", async () => {
+it.each([
+  ["HTML", () => new Response("<html>Login</html>")],
+  ["invalid JSON", () => new Response("{", { headers: { "Content-Type": "application/json" } })],
+  ["unmarked JSON", () => Response.json({ url: "/login?sig=fixture" })],
+  ["false redirect", () => Response.json({ redirect: false, url: "/login?sig=fixture" })],
+  ["non-string URL", () => Response.json({ redirect: true, url: 7 })],
+  ["malformed URL", () => Response.json({ redirect: true, url: "https://[" })],
+  ["external JSON", () => Response.json({ redirect: true, url: "//other.example/login?sig=fixture" })],
+  ["external Location", () => new Response(null, { status: 302, headers: { location: "//other.example/login?sig=fixture" } })],
+  ["wrong path", () => Response.json({ redirect: true, url: "/error?sig=fixture" })],
+  ["missing signature", () => Response.json({ redirect: true, url: "/login?ba_param=client_id&client_id=fixture" })],
+  ["duplicate signature", () => Response.json({ redirect: true, url: "/login?sig=a&sig=b" })],
+  ["missing Location", () => new Response(null, { status: 302 })],
+  ["unexpected status", () => Response.json({ redirect: true, url: "/login?sig=fixture" }, { status: 403 })],
+] as const)("rejects %s before sending smoke credentials", async (_, reply) => {
+  const paths: string[] = [];
+  await expect(mintReadOnlySmokeToken({
+    origin: `https://learn-mcp-step-21-staging.${label}.workers.dev`,
+    email: "reader@example.org",
+    password: "synthetic-password",
+    fetchFn: async (input) => {
+      const path = new URL(String(input)).pathname;
+      paths.push(path);
+      if (path === "/api/auth/oauth2/register") return Response.json({ client_id: "fixture" });
+      return reply();
+    },
+  })).rejects.toThrow(SmokeAuthError);
+  expect(paths).toEqual(["/api/auth/oauth2/register", "/api/auth/oauth2/authorize"]);
+});
+
+it.each([302, 200])("mints a read-only token via HTTP %i OAuth PKCE and refuses wrong audiences", async (status) => {
   const origin = `https://learn-mcp-step-21-staging.${label}.workers.dev`;
   const mcpUrl = `${origin}/mcp`;
   let authorizeScope = "";
@@ -288,6 +318,11 @@ it("mints a fresh short-lived read-only smoke token via OAuth PKCE and refuses w
         authorizeScope = url.searchParams.get("scope") ?? "";
         authorizeState = url.searchParams.get("state") ?? "";
         expect(url.searchParams.get("resource")).toBe(mcpUrl);
+        expect(init?.redirect).toBe("manual");
+        if (status === 200) return Response.json({
+          redirect: true,
+          url: "/login?client_id=smoke_client_1&ba_param=client_id&sig=oksig&ignored=1",
+        });
         return new Response(null, {
           status: 302,
           headers: {
@@ -296,6 +331,7 @@ it("mints a fresh short-lived read-only smoke token via OAuth PKCE and refuses w
         });
       }
       if (url.pathname === "/api/auth/sign-in/email") {
+        expect(JSON.parse(String(init?.body)).oauth_query).toBe("client_id=smoke_client_1&ba_param=client_id&sig=oksig");
         return Response.json(
           { url: `${origin}/oauth/consent?client_id=smoke_client_1&ba_param=client_id&sig=consig` },
           { headers: { "set-cookie": "better-auth.session_token=sess_smoke; Path=/; HttpOnly" } },
