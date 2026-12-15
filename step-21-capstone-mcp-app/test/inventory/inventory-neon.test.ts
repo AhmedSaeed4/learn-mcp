@@ -677,7 +677,7 @@ describe("Stockroom Inventory Prompt 4 real Neon suite", () => {
     expect((stockAfterFail.items as Array<Record<string, unknown>>)[0]!.qtyOnHand).toBe(flrBefore);
   });
 
-  inventoryCase("blocks mid-confirmation revocation, enforces idempotency/concurrency, and invalidates PO confirmation on price changes", async (createdOrgIds) => {
+  async function setupSecurityCase(createdOrgIds: Set<string>) {
     const mgr = await signUpAndIssueToken({
       name: "Security Manager",
       email: uniqueEmail("secmgr"),
@@ -702,6 +702,16 @@ describe("Stockroom Inventory Prompt 4 real Neon suite", () => {
       });
     });
 
+    const operator = await addMemberToCompany(createdOrgIds, {manager:mgr,name:"Receiving supervisor",email:uniqueEmail("receiving"),
+      inventoryRole:"supervisor",warehouseCode:"WH-LHR-1",canWrite:true});
+    const issue = async (args:Record<string,unknown>) => {
+      expect(structuredContentOf(await callTool(mgr.accessToken,"record_stock_movement",{...args,authorizeOnly:true},152)).authorizedVoucher).toBe(args.idempotencyKey);
+    };
+    return { mgr, operator, issue };
+  }
+
+  inventoryCase("blocks mid-confirmation revocation, enforces idempotency/concurrency, and invalidates PO confirmation on price changes", async (createdOrgIds) => {
+    const { mgr, operator, issue } = await setupSecurityCase(createdOrgIds);
     const staff = await addMemberToCompany(createdOrgIds, {
       manager: mgr,
       name: "Revoked Midflow Staff",
@@ -755,11 +765,6 @@ describe("Stockroom Inventory Prompt 4 real Neon suite", () => {
       qty: 8,
       reason: "Customer dispatch",
       idempotencyKey: "dispatch-sug-1",
-    };
-    const operator = await addMemberToCompany(createdOrgIds, {manager:mgr,name:"Receiving supervisor",email:uniqueEmail("receiving"),
-      inventoryRole:"supervisor",warehouseCode:"WH-LHR-1",canWrite:true});
-    const issue = async (args:Record<string,unknown>) => {
-      expect(structuredContentOf(await callTool(mgr.accessToken,"record_stock_movement",{...args,authorizeOnly:true},152)).authorizedVoucher).toBe(args.idempotencyKey);
     };
     await issue(moveArgs);
     expect((await callTool(mgr.accessToken,"record_stock_movement",moveArgs,153)).payload.result?.isError).toBe(true);
@@ -866,6 +871,10 @@ describe("Stockroom Inventory Prompt 4 real Neon suite", () => {
     expect(stalePoConfirm.payload.result?.isError).toBe(true);
     expect(resultTextOf(stalePoConfirm)).toContain("Confirmation refused");
 
+  });
+
+  inventoryCase("checks stale stock corrections and manager approval after supplier price changes", async (createdOrgIds) => {
+    const { mgr, operator, issue } = await setupSecurityCase(createdOrgIds);
     // Stock correction edge regressions: stale balance at request time, price changes, sole supplier deactivated, sticky requires_manager
     const sup = await addMemberToCompany(createdOrgIds, {
       manager: mgr,
