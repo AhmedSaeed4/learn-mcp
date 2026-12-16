@@ -139,7 +139,7 @@ it.each(["staging", "production"])(
     empty=true;
     await expect(retry()).rejects.toThrow("expected company scope");
     empty=false;
-    if(mode==="staging"){
+    {
       writable=true;
       await expect(retry()).rejects.toThrow("expected company scope");
       writable=false;
@@ -287,8 +287,8 @@ it.each([
   expect(paths).toEqual(["/api/auth/oauth2/register", "/api/auth/oauth2/authorize"]);
 });
 
-it.each([302, 200])("mints a read-only token via HTTP %i OAuth PKCE and refuses wrong audiences", async (status) => {
-  const origin = `https://learn-mcp-step-21-staging.${label}.workers.dev`;
+it.each([[302,"-staging"],[200,"-staging"],[302,""],[200,""]] as const)("mints a read-only token via HTTP %i OAuth PKCE for step-21%s and refuses wrong audiences", async (status,suffix) => {
+  const origin = `https://learn-mcp-step-21${suffix}.${label}.workers.dev`;
   const mcpUrl = `${origin}/mcp`;
   let authorizeScope = "";
   let authorizeState = "";
@@ -374,8 +374,8 @@ it.each([302, 200])("mints a read-only token via HTTP %i OAuth PKCE and refuses 
     sub: "smoke-reader",
     org_id: "org_smoke",
     sid: "sid_smoke_2",
-    aud: `https://learn-mcp-step-21.${label}.workers.dev/mcp`,
-    scope: "openid profile email stockroom:read",
+    aud: `https://learn-mcp-step-21${suffix ? "" : "-staging"}.${label}.workers.dev/mcp`,
+    scope: "stockroom:read",
     exp: Math.floor(Date.now() / 1000) + 120,
   });
   await expect(

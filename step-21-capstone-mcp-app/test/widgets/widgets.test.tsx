@@ -648,6 +648,48 @@ describe("Step 21 Prompt 5 React screen views (jsdom)", () => {
     await noScopeRender.unmount();
   });
 
+  it("refreshes only automatic suggestions and keeps manual lines with invalid supplier prices",async()=>{
+    const payload=reorderFixture();
+    payload.companyToday="2026-12-21";
+    payload.prefill.dueDate="2026-12-20";
+    payload.items[0].suggestedBuyQty=8;
+    payload.prefill.lines=[{sku:"RICE-25KG",qty:8,automatic:true}];
+    payload.suppliers.push({code:"OTHER",name:"Other mill",leadTimeDays:1,
+      products:[{sku:"RICE-25KG",agreedUnitPricePkr:null,minOrderQty:1,isPreferred:false}]});
+    const callTool=vi.fn();
+    const rendered=await renderWidget(<ReorderFormView widget={{
+      app:makeMockApp(),isConnected:true,connectionError:null,hostContext:undefined,
+      isStreamingInput:false,payload,payloadError:null,superseded:false,callTool,
+    }}/>);
+    const supplier=rendered.container.querySelectorAll("select")[1]!;
+    const qty=()=>rendered.container.querySelector<HTMLInputElement>('[aria-label="Quantity line 1"]');
+    expect(rendered.container.textContent).toContain("Past due in the company calendar");
+    expect(qty()?.value).toBe("8");
+    expect(rendered.container.querySelector(".draft-product")?.textContent).toContain("Basmati Rice 25kg");
+    await setInputValue(supplier,"OTHER");
+    expect(qty()).toBeNull();
+    expect(rendered.container.textContent).toContain("No active agreement");
+    await setInputValue(supplier,"SUP-RICE");
+    await setInputValue(qty()!,"19");
+    await setInputValue(supplier,"OTHER");
+    expect(qty()?.value).toBe("19");
+    await rendered.rerender(<ReorderFormView widget={{
+      app:makeMockApp(),isConnected:true,connectionError:null,hostContext:undefined,
+      isStreamingInput:false,payload:{...payload},payloadError:null,superseded:false,callTool,
+    }}/>);
+    expect(supplier.value).toBe("OTHER");
+    expect(qty()?.value).toBe("19");
+    const review=Array.from(rendered.container.querySelectorAll("button")).find(b=>b.textContent?.includes("Review Purchase Order"))!;
+    await clickButton(review);
+    expect(callTool).not.toHaveBeenCalled();
+    expect(rendered.container.textContent).toContain("No active supplier price");
+    await setInputValue(supplier,"SUP-RICE");
+    expect(qty()?.value).toBe("19");
+    expect(rendered.container.querySelectorAll(".draft tbody tr")).toHaveLength(1);
+    expect(rendered.container.textContent).toContain("77,900");
+    await rendered.unmount();
+  });
+
   it("ReorderFormView validates unit decimals, preserves inputs on errors, hides staff prices, and enforces explicit two-step confirmation", async () => {
     const app = makeMockApp();
     const callTool = vi
@@ -730,6 +772,12 @@ describe("Step 21 Prompt 5 React screen views (jsdom)", () => {
       "does not claim the supplier has received an order",
     );
 
+    const expiry=rendered.container.querySelector("time")!;
+    expect(expiry.dateTime).toBe("2026-12-20T10:05:00.000Z");
+    expect(expiry.textContent).toBe(new Intl.DateTimeFormat(undefined,{
+      year:"numeric",month:"short",day:"numeric",hour:"numeric",minute:"2-digit",
+      second:"2-digit",timeZoneName:"short",
+    }).format(new Date(expiry.dateTime)));
     // Confirm Step 2 with typed supplier code
     const confirmInput = rendered.container.querySelector(
       "input[placeholder='SUP-RICE']",
@@ -954,6 +1002,8 @@ describe("Step 21 Prompt 5 React screen views (jsdom)", () => {
         }}
       />,
     );
+    const note = directRender.container.querySelector<HTMLInputElement>('[placeholder^="Delivery instructions"]')!;
+    await setInputValue(note, "Only for this order");
     const directReviewBtn = Array.from(
       directRender.container.querySelectorAll("button"),
     ).find((b) => b.textContent?.includes("Review Purchase Order")) as HTMLButtonElement;
@@ -980,6 +1030,11 @@ describe("Step 21 Prompt 5 React screen views (jsdom)", () => {
       directRender.container.querySelectorAll("button"),
     ).find((b) => b.textContent?.includes("Start New Order")) as HTMLButtonElement;
     await clickButton(startNewBtn);
+    expect(directRender.container.querySelectorAll(".draft tbody tr")).toHaveLength(0);
+    expect(note.value).toBe("");
+    await clickButton(Array.from(directRender.container.querySelectorAll("button")).find(b=>b.textContent?.includes("Add line"))!);
+    await setInputValue(directRender.container.querySelector<HTMLSelectElement>('[aria-label="Product line 1"]')!, "RICE-25KG");
+    await setInputValue(directRender.container.querySelector<HTMLInputElement>('[aria-label="Quantity line 1"]')!, "6");
     directCallTool.mockResolvedValueOnce({
       ok: false,
       error: "Confirmation declined — no changes were made.",
@@ -997,6 +1052,12 @@ describe("Step 21 Prompt 5 React screen views (jsdom)", () => {
       "confirmation was declined or cancelled",
     );
     expect(directRender.container.textContent).not.toContain("Continue manually in chat");
+    directCallTool.mockResolvedValueOnce({
+      ok:false, error:"An open matching purchase order (PO-REVIEW) already exists for this supplier, warehouse, due date, and exact lines. Review it with get_purchase_order.",
+    });
+    await clickButton(unlockedReviewBtn);
+    expect(directRender.container.textContent).toContain("PO-REVIEW");
+    expect(directRender.container.textContent).not.toContain("Retry safely");
     await directRender.unmount();
 
     // 2. Timeout after confirmation must NOT expose confirmation token or invite blind create,
@@ -1063,6 +1124,7 @@ describe("Step 21 Prompt 5 React screen views (jsdom)", () => {
       ) as HTMLButtonElement,
     );
 
+    expect(timeoutRender.container.querySelector<HTMLInputElement>('[aria-label="Quantity line 1"]')!.disabled).toBe(true);
     const timeoutText = timeoutRender.container.textContent ?? "";
     expect(timeoutText).toContain("Verify order status before retrying");
     expect(timeoutText).not.toContain("SECRET_CONFIRM_TOK_99");

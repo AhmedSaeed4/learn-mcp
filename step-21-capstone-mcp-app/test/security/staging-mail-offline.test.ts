@@ -1,5 +1,5 @@
 import {verifyPassword} from "better-auth/crypto";
-import {fetchWorker} from "./helpers";
+import {BASE_URL,fetchWorker,signUpAndIssueToken} from "./helpers";
 import {mintReadOnlySmokeToken,privateManagerLogin} from "../../scripts/smoke-auth";
 import {readMcpResponse} from "../../scripts/mcp-release-checks";
 import {mcpRequest} from "../../scripts/smoke";
@@ -121,4 +121,30 @@ it("accepts an existing synthetic Better Auth scrypt hash and rejects a differen
   const hash="90860b3c074cd65127563e97a65af8b5:a779ed7e0ead30b8f1d452ec9213a58345e14cc3a1d9499294b185405eac661996d65403cde0d614ffa7ad374c3f04854315b7382be45bf762d9930dd522087d";
   expect(await verifyPassword({hash,password:"synthetic-fixture-legacy-2026"})).toBe(true);
   expect(await verifyPassword({hash,password:"wrong-fixture-password"})).toBe(false);
+});
+
+it("denies unverified inventory access even with a valid local OAuth session on hosted bindings",async()=>{
+  const session=await signUpAndIssueToken({name:"Unverified",email:crypto.randomUUID()+"@example.org",companyName:"Unverified"});
+  for(const QUEUE_NAME_PREFIX of ["learn-mcp-step-21-staging","learn-mcp-step-21"]){
+    const result=await mcpRequest(BASE_URL+"/mcp","tools/list",{},session.accessToken,
+      async(url,init)=>worker.fetch!(new Request(url,init) as Request<unknown,IncomingRequestCfProperties>,
+        {...env,QUEUE_NAME_PREFIX},createExecutionContext()));
+    expect(result.status).toBe(403);
+    expect(await result.text()).toContain("Verify your email");
+  }
+});
+it("refuses foreign MCP origins before CORS including OPTIONS and retains local Inspector access",async()=>{
+  const send=(base:string,method:string,source?:string)=>worker.fetch!(
+    new Request(base+"/mcp",{method,headers:source?{Origin:source}:{}}) as Request<unknown,IncomingRequestCfProperties>,
+    {...env,BETTER_AUTH_URL:base},createExecutionContext());
+  for(const method of ["POST","OPTIONS"]) for(const source of ["null","https://foreign.invalid","http://localhost:6274",origin+"/path"]){
+    const res=await send(origin,method,source);
+    expect(res.status).toBe(403);
+    expect(res.headers.has("Access-Control-Allow-Origin")).toBe(false);
+  }
+  expect((await send(origin,"POST")).status).toBe(401);
+  const allowed = await send(origin,"OPTIONS",origin);
+  expect(allowed.status).toBe(200);
+  expect(allowed.headers.get("Access-Control-Allow-Origin")).toBe(origin);
+  expect((await send("http://localhost:8787","OPTIONS","http://localhost:6274")).ok).toBe(true);
 });

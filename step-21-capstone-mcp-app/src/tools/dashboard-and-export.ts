@@ -1,3 +1,4 @@
+import { correctionAuditView } from "../inventory/redaction";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -302,9 +303,7 @@ export function registerDashboardAndExportTools(server: McpServer): void {
               pendingCorrections: pendingCorrections.map(
                 ({ estimatedValuePaisa: _ignored, ...rest }) => rest,
               ),
-              recentCorrections: dash.recentCorrections.map(row => ({
-                ...row, reason: canViewPurchasePrices(role) ? row.reason : "Restricted",
-              })),
+              recentCorrections: dash.recentCorrections.map(row => correctionAuditView(row, role)),
               summary,
             },
           };

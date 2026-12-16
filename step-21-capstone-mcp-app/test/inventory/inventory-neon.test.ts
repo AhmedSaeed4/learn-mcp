@@ -1,5 +1,6 @@
 import {startTrackedWorkflowForEntity} from "../../src/workflows/service";
-import {getDashboardSummaryFromDb} from "../../src/db/inventory";
+import { authorizeVoucher, recordManualStockMovementInDb, getReorderCandidatesFromDb,
+  getPurchaseOrderFromDb, decidePurchaseOrderInDb, getDashboardSummaryFromDb } from "../../src/db/inventory";
 import { getUserStateStub } from "../../src/durable-objects/user-state";
 import { forTenant, type PgClientLike } from "../../src/db/client";
 import { createWarehouseInDb, upsertCompanyHolidayInDb, listCompanyHolidaysFromDb } from "../../src/db/access";
@@ -1391,14 +1392,38 @@ describe("Restricted connector, isolated fresh companies",()=>{
     }
     const order={...actor,warehouseId:"EAST",supplierCode:"SUP",dueDate:"2099-01-01",
       lines:[{sku:"A",qty:2}],expectedLinePricesFingerprint:product.productId+":2000:12345",requestFingerprint:"intent"};
-    const orders=await pair(tx=>createPurchaseOrderInDb(tx,order));
+    const orders=await pair((tx,i)=>createPurchaseOrderInDb(tx,{...order,idempotencyKey:"order-"+i}));
     expect(orders.filter(r=>r.status==="fulfilled")).toHaveLength(1);
     expect(String(orders.find(r=>r.status==="rejected")?.reason)).toContain("open matching");
     const b=await run(async tx=>(await listProductsFromDb(tx,orgId,{search:"B"})).find(p=>p.sku==="B")!);
     const keyed={...order,idempotencyKey:"paper-b",requestFingerprint:"intent-b",lines:[{sku:"B",qty:2}],expectedLinePricesFingerprint:b.productId+":2000:12345"};
-    const different={...keyed,idempotencyKey:undefined};
-    await run(tx=>createPurchaseOrderInDb(tx,different));
-    const committed=await run(tx=>createPurchaseOrderInDb(tx,keyed));
+    // Equal total with a different product is a legitimate order. Two retries create one row.
+    const retries=await pair(tx=>createPurchaseOrderInDb(tx,keyed));
+    const results=retries.map(r=>{if(r.status==="rejected")throw r.reason;return r.value});
+    expect(results.map(r=>r.idempotentReplay).sort()).toEqual([false,true]);
+    const committed=results[0]!;
+    expect(results[1]!.poId).toBe(committed.poId);
+    await expect(run(tx=>createPurchaseOrderInDb(tx,{...keyed,requestFingerprint:"changed",note:"changed"})))
+      .rejects.toThrow("different purchase order");
+    await expect(run(tx=>createPurchaseOrderInDb(tx,{...keyed,idempotencyKey:"other"})))
+      .rejects.toThrow(committed.poNumber);
+    const combined={...order,lines:[...order.lines,...keyed.lines],
+      expectedLinePricesFingerprint:order.expectedLinePricesFingerprint+"|"+keyed.expectedLinePricesFingerprint};
+    const multi=await run(tx=>createPurchaseOrderInDb(tx,combined));
+    await expect(run(tx=>createPurchaseOrderInDb(tx,{...combined,idempotencyKey:"reverse",
+      lines:[...combined.lines].reverse(),expectedLinePricesFingerprint:combined.expectedLinePricesFingerprint.split("|").reverse().join("|")})))
+      .rejects.toThrow(multi.poNumber);
+    const limit=(value:number)=>run(tx=>tx.query("UPDATE public.company_settings SET po_manager_threshold_pkr=$2 WHERE org_id=$1",[orgId,value]));
+    const approve=(poIdOrNumber:string,actorRole:"supervisor"|"manager")=>run(tx=>decidePurchaseOrderInDb(tx,{
+      orgId,actorRole,poIdOrNumber,decision:"approve",actorUserId:"reviewer",actorMembershipId:"reviewer-generation"}));
+    expect((await run(tx=>getPurchaseOrderFromDb(tx,orgId,multi.poId)))?.requiresManager).toBe(false);
+    await limit(200);
+    await expect(approve(multi.poId,"supervisor")).rejects.toThrow("manager");
+    const sticky=await run(tx=>createPurchaseOrderInDb(tx,{...order,dueDate:"2099-01-02"}));
+    expect(sticky.requiresManager).toBe(true);
+    await limit(50000);
+    await expect(approve(sticky.poId,"supervisor")).rejects.toThrow("manager");
+    await approve(sticky.poId,"manager");
     const instances=new Set<string>();
     let offline=true;
     const binding={
@@ -1455,11 +1480,38 @@ describe("Restricted connector, isolated fresh companies",()=>{
       expect(totals.rows[0]).toEqual({hand:15,transit:6});
       expect((await tx.query("SELECT sum(qty_delta)::float8 AS ledger FROM public.stock_movements")).rows[0]).toEqual({ledger:15});
       expect((await tx.query("SELECT count(*)::int AS n FROM public.inventory_receipts")).rows[0]).toEqual({n:2});
+      await tx.query("UPDATE public.warehouse_stock SET min_qty=qty_on_hand WHERE org_id=$1 AND warehouse_id='WEST'",[orgId]);
+      await tx.query("UPDATE public.transfers SET expected_arrival_at=now()+interval '1 day' WHERE org_id=$1 AND dest_warehouse_id='WEST'",[orgId]);
+      const [minimum]=await getReorderCandidatesFromDb(tx,orgId,"WEST");
+      expect(minimum).toMatchObject({shortfallMillis:0n,projectedShortfallMillis:0n,bestSource:null,
+        preferredUnitPricePaisa:20000n,transfersDueMillis:2000n});
+      await tx.query("UPDATE public.transfers SET expected_arrival_at=now()-interval '1 day' WHERE org_id=$1 AND dest_warehouse_id='WEST'",[orgId]);
+      await tx.query("UPDATE public.warehouse_stock SET min_qty=qty_on_hand+10 WHERE org_id=$1 AND warehouse_id='WEST'",[orgId]);
+      const today=(await tx.query<{d:string}>("SELECT (now() AT TIME ZONE timezone)::date::text AS d FROM public.company_settings WHERE org_id=$1",[orgId])).rows[0]!.d;
+      const po=await createPurchaseOrderInDb(tx,{...order,warehouseId:"WEST",dueDate:today,
+        lines:[{sku:"A",qty:6}],expectedLinePricesFingerprint:product.productId+":6000:20000"});
+      const candidate=async()=> (await getReorderCandidatesFromDb(tx,orgId,"WEST"))[0]!;
+      expect(await candidate()).toMatchObject({transfersLateMillis:2000n,purchasesDueMillis:0n,projectedShortfallMillis:10000n});
+      await decidePurchaseOrderInDb(tx,{orgId,actorRole:"supervisor",poIdOrNumber:po.poId,
+        decision:"approve",actorUserId:"reviewer",actorMembershipId:"reviewer-generation"});
+      expect(await candidate()).toMatchObject({purchasesDueMillis:6000n,projectedShortfallMillis:4000n});
+      await confirmReceiptInDb(tx,{...receipt,targetType:"purchase_order",targetIdOrNumber:po.poId,
+        lines:[{sku:"A",usableQty:1,damagedQty:1,shortageQty:1,damageOrShortageNote:"Final loss"}]});
+      expect(await candidate()).toMatchObject({purchasesDueMillis:3000n,shortfallMillis:9000n,projectedShortfallMillis:6000n});
+      await tx.query("UPDATE public.purchase_orders SET due_date=$3::date-1 WHERE org_id=$1 AND po_id=$2",[orgId,po.poId,today]);
+      expect(await candidate()).toMatchObject({purchasesDueMillis:0n,purchasesLateMillis:3000n,projectedShortfallMillis:9000n});
       await tx.query("UPDATE public.suppliers SET active=false WHERE org_id=$1",[orgId]);
       expect((await listProductsFromDb(tx,orgId,{})).every(p=>p.preferredUnitPricePaisa===null)).toBe(true);
       expect((await listWarehouseStockFromDb(tx,orgId,["WEST"]))[0]?.preferredUnitPricePaisa).toBeNull();
       expect((await getDashboardSummaryFromDb(tx,orgId,["WEST"])).totalValuationPaisa).toBe(0n);
-      expect((await exportInventorySnapshotFromDb(tx,orgId)).csv).not.toContain("200.00");
+      // Inactive supplier prices disappear from stock, but historical PO totals remain.
+      const exported = await exportInventorySnapshotFromDb(tx, orgId);
+      const csvRows = exported.csv.split("\n");
+      const stockRows = csvRows.filter(row => row.startsWith("stock,"));
+      expect(stockRows).toHaveLength(2);
+      for (const row of stockRows) expect(row.split(",").at(-1)).toBe("");
+      const orderRow = csvRows.find(row => row.startsWith(`purchase_order,${po.poNumber},`));
+      expect(orderRow?.split(",").at(-1)).toBe("1200.00");
       await tx.query(`INSERT INTO public.inventory_workflows(org_id,workflow_id,workflow_kind,entity_id,entity_number,warehouse_id,status,reminder_flagged_at,created_by,created_by_membership_id)
         SELECT $1,'wf'||i,'purchase_order_lifecycle','entity'||i,'PO'||i,'WEST','overdue',now(),'writer','generation' FROM generate_series(1,35) i`,[orgId]);
       const snapshot=await listWorkflowsFromDb(tx,{orgId,accessibleWarehouseIds:["WEST"]});
@@ -1467,5 +1519,18 @@ describe("Restricted connector, isolated fresh companies",()=>{
       expect(snapshot[0]?.overdueTotal).toBe(35);
       expect(await listWorkflowsFromDb(tx,{orgId,accessibleWarehouseIds:["EAST"]})).toHaveLength(1);
     });
+    const other="isolated_"+crypto.randomUUID();
+    createdOrgIds.add(other);
+    await forTenant({orgId:other,env,dbBinding:"HYPERDRIVE"},async tx=>{
+      expect(await getReorderCandidatesFromDb(tx,orgId,"WEST")).toEqual([]);
+    });
+    const movement={...actor,warehouseId:"WEST",sku:"A",qty:1,movementKind:"manual_receipt",
+      actorRole:"supervisor",reason:"Keyed receipt",idempotencyKey:"receipt-"+crypto.randomUUID(),
+      requestFingerprint:"same movement",verifyReviewer:async(user:string,membership:string)=>user==="reviewer" && membership==="generation2"} as const;
+    await run(tx=>authorizeVoucher(tx,movement,"reviewer","generation2"));
+    const moves=await pair(tx=>recordManualStockMovementInDb(tx,movement));
+    const saved=moves.map(r=>{if(r.status==="rejected")throw r.reason;return r.value});
+    expect(saved[0]!.movementId).toBe(saved[1]!.movementId);
+    expect(saved.filter(r=>r.idempotentReplay)).toHaveLength(1);
   });
 });

@@ -531,3 +531,13 @@ describe("Stockroom Inventory access rules", () => {
     ).toMatchObject({ allowed: true, effectiveRole: "supervisor", canWrite: true });
   });
 });
+
+it("requires a manager above either PO limit and permits equality without self-approval",()=>{
+  const check=(managerRequiredAtCreation:boolean,maxSupervisorPkr:number)=>canApprovePurchaseOrder({
+    role:"supervisor",createdBy:"author",approverId:"reviewer",totalPkr:50000,
+    managerRequiredAtCreation,maxSupervisorPkr
+  }).allowed;
+  expect(check(true,60000)).toBe(false);
+  expect(check(false,49999)).toBe(false);
+  expect(check(false,50000)).toBe(true);
+});

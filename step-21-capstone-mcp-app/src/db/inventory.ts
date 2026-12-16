@@ -101,6 +101,11 @@ export interface ReorderCandidateRow {
   qtyInTransitInMillis: bigint;
   minQtyMillis: bigint;
   shortfallMillis: bigint;
+  projectedShortfallMillis: bigint;
+  transfersDueMillis: bigint;
+  transfersLateMillis: bigint;
+  purchasesDueMillis: bigint;
+  purchasesLateMillis: bigint;
   preferredSupplierCode: string | null;
   preferredSupplierName: string | null;
   preferredUnitPricePaisa: bigint | null;
@@ -1073,6 +1078,9 @@ export async function recordManualStockMovementInDb(
   }
 
   if (input.idempotencyKey) {
+    // The voucher lock alone comes too late for a waiting retry to see the committed movement.
+    await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+      [JSON.stringify(["movement", input.orgId, input.idempotencyKey])]);
     const existing = await tx.query<{
       movement_id: string;
       qty_delta: string;
@@ -1740,6 +1748,10 @@ export async function getReorderCandidatesFromDb(
   const normalizedSku = skuFilter?.trim() ? skuFilter.trim().toUpperCase() : null;
 
   const destRes = await tx.query<{
+    transfers_due: string | null;
+    transfers_late: string | null;
+    purchases_due: string | null;
+    purchases_late: string | null;
     warehouse_id: string;
     warehouse_code: string;
     warehouse_name: string;
@@ -1755,7 +1767,32 @@ export async function getReorderCandidatesFromDb(
     supplier_name: string | null;
     agreed_unit_price_pkr: string | null;
   }>(
-    `SELECT ws.warehouse_id,
+    `WITH inbound AS (
+       SELECT l.product_id, 'transfer' AS kind, t.expected_arrival_at < now() AS late,
+              greatest(0, l.qty_dispatched - l.qty_usable_received - l.qty_damaged - l.qty_shortage) AS remaining
+       FROM public.transfers t
+       JOIN public.transfer_lines l ON l.org_id = t.org_id AND l.transfer_id = t.transfer_id
+       WHERE t.org_id = $1 AND t.dest_warehouse_id = $2
+         AND t.status IN ('in_transit', 'partially_received')
+       UNION ALL
+       SELECT l.product_id, 'purchase', po.due_date < (now() AT TIME ZONE coalesce(cs.timezone, $4))::date,
+              greatest(0, l.qty_ordered - l.qty_usable_received - l.qty_damaged - l.qty_shortage)
+       FROM public.purchase_orders po
+       JOIN public.purchase_order_lines l ON l.org_id = po.org_id AND l.po_id = po.po_id
+       LEFT JOIN public.company_settings cs ON cs.org_id = po.org_id
+       WHERE po.org_id = $1 AND po.warehouse_id = $2
+         AND po.status IN ('approved', 'partially_received')
+     ), supply AS (
+       SELECT product_id,
+              sum(remaining) FILTER (WHERE kind = 'transfer' AND NOT late) AS transfers_due,
+              sum(remaining) FILTER (WHERE kind = 'transfer' AND late) AS transfers_late,
+              sum(remaining) FILTER (WHERE kind = 'purchase' AND NOT late) AS purchases_due,
+              sum(remaining) FILTER (WHERE kind = 'purchase' AND late) AS purchases_late
+       FROM inbound GROUP BY product_id
+     )
+     SELECT supply.transfers_due::text, supply.transfers_late::text,
+            supply.purchases_due::text, supply.purchases_late::text,
+            ws.warehouse_id,
             w.code AS warehouse_code,
             w.name AS warehouse_name,
             ws.product_id,
@@ -1770,6 +1807,7 @@ export async function getReorderCandidatesFromDb(
             pref.name AS supplier_name,
             pref.agreed_unit_price_pkr
      FROM public.warehouse_stock ws
+     LEFT JOIN supply ON supply.product_id = ws.product_id
      INNER JOIN public.warehouses w
        ON w.org_id = ws.org_id AND w.warehouse_id = ws.warehouse_id
      INNER JOIN public.products p
@@ -1785,7 +1823,7 @@ export async function getReorderCandidatesFromDb(
          OR ($3::text IS NULL AND ws.qty_on_hand <= ws.min_qty)
        )
      ORDER BY (ws.min_qty - ws.qty_on_hand) DESC, p.sku ASC`,
-    [orgId, destWarehouseId, normalizedSku],
+    [orgId, destWarehouseId, normalizedSku, DEFAULT_COMPANY_INVENTORY_SETTINGS.timezone],
   );
 
   const candidates: ReorderCandidateRow[] = [];
@@ -1795,7 +1833,13 @@ export async function getReorderCandidatesFromDb(
     const minQtyMillis = dbQtyMillis(row.min_qty);
     const shortfallMillis = maxBigInt(0n, minQtyMillis - qtyOnHandMillis);
 
-    const otherRes = await tx.query<{
+    // The stock counter mirrors transfer lines. Never add it to the dated receipts.
+    const transfersDueMillis = dbQtyMillis(row.transfers_due);
+    const transfersLateMillis = dbQtyMillis(row.transfers_late);
+    const purchasesDueMillis = dbQtyMillis(row.purchases_due);
+    const purchasesLateMillis = dbQtyMillis(row.purchases_late);
+    const projectedShortfallMillis = maxBigInt(0n, shortfallMillis - transfersDueMillis - purchasesDueMillis);
+    const otherRes = projectedShortfallMillis === 0n ? { rows: [] } : await tx.query<{
       warehouse_id: string;
       code: string;
       name: string;
@@ -1818,7 +1862,6 @@ export async function getReorderCandidatesFromDb(
 
     const other = otherRes.rows[0];
     const spareMillis = other ? dbQtyMillis(other.spare_qty) : 0n;
-    const neededOrOneUnit = shortfallMillis > 0n ? shortfallMillis : 1000n;
     const bestSource =
       other && spareMillis > 0n
         ? {
@@ -1826,7 +1869,7 @@ export async function getReorderCandidatesFromDb(
             warehouseCode: other.code,
             warehouseName: other.name,
             spareQtyMillis: spareMillis,
-            suggestedQtyMillis: minBigInt(spareMillis, neededOrOneUnit),
+            suggestedQtyMillis: minBigInt(spareMillis, projectedShortfallMillis),
           }
         : null;
 
@@ -1842,7 +1885,8 @@ export async function getReorderCandidatesFromDb(
       qtyOnHandMillis,
       qtyInTransitInMillis: inTransitMillis,
       minQtyMillis,
-      shortfallMillis,
+      shortfallMillis, projectedShortfallMillis,
+      transfersDueMillis, transfersLateMillis, purchasesDueMillis, purchasesLateMillis,
       preferredSupplierCode: row.supplier_code,
       preferredSupplierName: row.supplier_name,
       preferredUnitPricePaisa: dbPaisa(row.agreed_unit_price_pkr),
@@ -2172,6 +2216,7 @@ export async function resolvePurchaseOrderPreviewFromDb(
   supplierName: string;
   totalPaisa: bigint;
   requiresManager: boolean;
+  timezone: string;
   managerThresholdPkr: number;
   resolvedLines: Array<{
     lineNo: number;
@@ -2299,9 +2344,19 @@ export async function resolvePurchaseOrderPreviewFromDb(
     supplierName: supplier.name,
     totalPaisa,
     requiresManager: totalPaisa > thresholdPaisa,
+    timezone: settings.timezone,
     managerThresholdPkr: settings.poManagerThresholdPkr,
     resolvedLines,
   };
+}
+
+// A limit increase cannot release a creation-time manager requirement.
+async function managerRequiredForPendingOrder(tx: PgClientLike, orgId: string, row: {
+  status:string; requires_manager:boolean; total_pkr:string;
+}) {
+  if (row.requires_manager || row.status !== "pending_approval") return row.requires_manager;
+  const settings = await getCompanySettingsFromDb(tx, orgId) ?? DEFAULT_COMPANY_INVENTORY_SETTINGS;
+  return parsePkrToPaisa(row.total_pkr, "PO total") > BigInt(settings.poManagerThresholdPkr) * 100n;
 }
 
 export async function createPurchaseOrderInDb(
@@ -2364,12 +2419,13 @@ export async function createPurchaseOrderInDb(
         poNumber: row.po_number,
         status: row.status,
         totalPaisa: parsePkrToPaisa(row.total_pkr, "PO total"),
-        requiresManager: Boolean(row.requires_manager),
+        requiresManager: await managerRequiredForPendingOrder(tx, input.orgId, row),
         dueDate: row.due_date,
       };
     }
   }
 
+  await tx.query("SELECT org_id FROM public.company_settings WHERE org_id=$1 FOR SHARE", [input.orgId]);
   const preview = await resolvePurchaseOrderPreviewFromDb(tx, {
     orgId: input.orgId,
     supplierCode: input.supplierCode,
@@ -2391,7 +2447,7 @@ export async function createPurchaseOrderInDb(
   }
 
   // Prevent accidental duplicate open PO to the same supplier & warehouse for the same due date
-  // unless an explicit distinct idempotencyKey differs or lines differ.
+  // A fresh retry key is never consent to duplicate an open order.
   const openRes = await tx.query<{ po_number: string }>(
     `SELECT po.po_number
      FROM public.purchase_orders po
@@ -2425,9 +2481,9 @@ export async function createPurchaseOrderInDb(
       preview.resolvedLines.map(l=>formatDbPkr(l.agreedUnitPricePaisa)),
     ],
   );
-  if (openRes.rows[0] && !input.idempotencyKey) {
+  if (openRes.rows[0]) {
     throw new ToolInputError(
-      `An open matching purchase order (${openRes.rows[0].po_number}) already exists for this supplier, warehouse, due date, and total. Check get_purchase_order or pass a distinct idempotencyKey if an additional order is genuinely needed.`,
+      `An open matching purchase order (${openRes.rows[0].po_number}) already exists for this supplier, warehouse, due date, and exact lines. Review it with get_purchase_order.`,
     );
   }
 
@@ -2577,7 +2633,7 @@ export async function getPurchaseOrderFromDb(
     warehouseName: po.warehouse_name,
     status: po.status,
     totalPaisa: parsePkrToPaisa(po.total_pkr, "PO total"),
-    requiresManager: Boolean(po.requires_manager),
+    requiresManager: await managerRequiredForPendingOrder(tx, orgId, po),
     dueDate: po.due_date,
     isOverdue: isPurchaseOrderOverdue({
       status: po.status,
@@ -2634,9 +2690,10 @@ export async function decidePurchaseOrderInDb(
     status: string;
     total_pkr: string;
     due_date: string;
+    requires_manager: boolean;
     created_by: string;
   }>(
-    `SELECT po_id, po_number, warehouse_id, status, total_pkr::text, due_date::text, created_by
+    `SELECT po_id, po_number, warehouse_id, status, total_pkr::text, due_date::text, requires_manager, created_by
      FROM public.purchase_orders
      WHERE org_id = $1 AND (po_id = $2 OR UPPER(po_number) = UPPER($2))
      FOR UPDATE`,
@@ -2654,6 +2711,7 @@ export async function decidePurchaseOrderInDb(
   const totalPaisa = parsePkrToPaisa(po.total_pkr, "PO total");
 
   if (input.decision === "approve") {
+    await tx.query("SELECT org_id FROM public.company_settings WHERE org_id=$1 FOR SHARE", [input.orgId]);
     const settings =
       (await getCompanySettingsFromDb(tx, input.orgId)) ?? {
         ...DEFAULT_COMPANY_INVENTORY_SETTINGS,
@@ -2665,6 +2723,7 @@ export async function decidePurchaseOrderInDb(
       totalPkr: paisaToPkrNumber(totalPaisa),
       createdBy: po.created_by,
       approverId: input.actorUserId,
+      managerRequiredAtCreation: po.requires_manager,
       maxSupervisorPkr: settings.poManagerThresholdPkr,
     });
     if (!authDecision.allowed) {
@@ -3451,7 +3510,7 @@ export async function getDashboardSummaryFromDb(
       status: r.status,
       totalPaisa: parsePkrToPaisa(r.total_pkr, "PO total"),
       dueDate: r.due_date,
-      requiresManager: Boolean(r.requires_manager),
+      requiresManager: Boolean(r.requires_manager) || parsePkrToPaisa(r.total_pkr, "PO total") > BigInt(settings.poManagerThresholdPkr) * 100n,
     }));
 
   const outstandingDeliveries = poRes.rows

@@ -353,3 +353,16 @@ progress { display: block; width: 100%; max-width: 165px; height: 7px; margin-to
   .form-grid { grid-template-columns: 1fr; }
   .btn, .chip { min-height: 36px; }
 }
+
+/* Retain the full product label outside native selects in compact embeds. */
+.draft-product { margin-top: 5px; overflow-wrap: anywhere; line-height: 1.45; }
+.draft td, .item-row > div { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.draft select, .draft input { min-width: 0; width: 100%; }
+@media (max-width: 720px) {
+  table.draft tr { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  table.draft td[data-label="Agreed price"] { grid-column: auto; }
+  table.draft td[data-label="Remove"] { grid-area: auto / 1 / auto / -1; }
+  table.draft td.num, table.draft td.num input { text-align: left; }
+  table.draft td[data-label="Quantity"] { width: auto; }
+  .draft td::before { margin-bottom: 4px; }
+}

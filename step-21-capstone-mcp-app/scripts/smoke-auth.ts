@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { stagingOrigin } from "../src/auth/staging-mail.ts";
 import { readOnlyIdentity } from "./mcp-release-checks.ts";
 
-export const READ_ONLY_SMOKE_SCOPES = "openid profile email stockroom:read";
+export const READ_ONLY_SMOKE_SCOPES = "stockroom:read";
 
 export class SmokeAuthError extends Error {
   constructor(message: string) {
@@ -96,9 +96,8 @@ type Login = {
 };
 
 export async function mintReadOnlySmokeToken(input: Login) {
-  // Better Auth adds a second UserInfo audience for openid. Staging only needs MCP.
-  const staging = input.origin === stagingOrigin;
-  const accessToken = await exchange(input, staging ? "stockroom:read" : READ_ONLY_SMOKE_SCOPES);
+  // Better Auth adds a second UserInfo audience for openid. Both smoke environments need only MCP.
+  const accessToken = await exchange(input, READ_ONLY_SMOKE_SCOPES);
   const identity = readOnlyIdentity(accessToken, new URL("/mcp",input.origin).href);
   if (!identity || (input.organizationId && identity.organizationId !== input.organizationId))
     throw new SmokeAuthError("Minted smoke token did not satisfy read-only audience and scope requirements.");
@@ -108,7 +107,7 @@ export async function mintReadOnlySmokeToken(input: Login) {
 export function privateManagerLogin(input: Login & {fetchFn: SmokeFetch}) {
   if (input.origin !== stagingOrigin)
     throw new SmokeAuthError("Wrong private target");
-  return exchange(input, READ_ONLY_SMOKE_SCOPES + " stockroom:write stockroom:admin");
+  return exchange(input, "openid profile email stockroom:read stockroom:write stockroom:admin");
 }
 
 async function exchange(input: Login, scopes: string) {
@@ -210,24 +209,21 @@ async function exchange(input: Login, scopes: string) {
   }
 
   // Check the very session that will grant consent. No second password login.
-  let verified: { id: string; org: string; sid: string } | undefined;
-  if (origin === stagingOrigin) {
-    const current = await doFetch(origin + "/api/auth/get-session", {
-      headers: { Cookie: cookieHeader, Accept: "application/json" }, redirect: "error",
-    });
-    const sessionData = current.ok ? await current.json() as {
-      user?: {id:string;email:string;emailVerified:boolean};
-      session?: {id:string;userId:string;activeOrganizationId:string};
-    } : null;
-    const user = sessionData?.user;
-    const session = sessionData?.session;
-    if (!user?.id || user.email !== email || user.emailVerified !== true ||
-        !session?.id || session.userId !== user.id || !session.activeOrganizationId ||
-        (input.organizationId && session.activeOrganizationId !== input.organizationId)) {
-      throw new SmokeAuthError("Expected verified staging user and active company.");
-    }
-    verified = {id:user.id, org:session.activeOrganizationId, sid:session.id};
+  const current = await doFetch(origin + "/api/auth/get-session", {
+    headers: { Cookie: cookieHeader, Accept: "application/json" }, redirect: "error",
+  });
+  const sessionData = current.ok ? await current.json() as {
+    user?: {id:string;email:string;emailVerified:boolean};
+    session?: {id:string;userId:string;activeOrganizationId:string};
+  } : null;
+  const user = sessionData?.user;
+  const session = sessionData?.session;
+  if (!user?.id || user.email !== email || user.emailVerified !== true ||
+      !session?.id || session.userId !== user.id || !session.activeOrganizationId ||
+      (input.organizationId && session.activeOrganizationId !== input.organizationId)) {
+    throw new SmokeAuthError("Expected verified smoke user and active company.");
   }
+  const verified = {id:user.id, org:session.activeOrganizationId, sid:session.id};
 
   const consentUrl = new URL(signInData.url, origin);
   if (consentUrl.origin !== origin) {
@@ -296,18 +292,16 @@ async function exchange(input: Login, scopes: string) {
       ? tokenJson.access_token
       : "";
   if (!accessToken) throw new SmokeAuthError("Missing access token.");
-  if (verified) {
-    // Correlation only. The Worker verifies the signature and current membership.
-    try {
-      const claims = JSON.parse(Buffer.from(accessToken.split(".")[1]!, "base64url").toString());
-      const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-      const expected = scopes.includes("openid") ? [mcpUrl, origin+"/api/auth/oauth2/userinfo"] : [mcpUrl];
-      if (claims.sub !== verified.id || claims.sid !== verified.sid || claims.org_id !== verified.org ||
-          audiences.length !== expected.length || !expected.every(a=>audiences.includes(a)) ||
-          claims.scope.split(" ").sort().join(" ") !== scopes.split(" ").sort().join(" ")) throw Error();
-    } catch {
-      throw new SmokeAuthError("Token does not match staging session, audience or requested scopes.");
-    }
+  // Correlation only. The Worker verifies the signature and current membership.
+  try {
+    const claims = JSON.parse(Buffer.from(accessToken.split(".")[1]!, "base64url").toString());
+    const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+    const expected = scopes.includes("openid") ? [mcpUrl, origin+"/api/auth/oauth2/userinfo"] : [mcpUrl];
+    if (claims.sub !== verified.id || claims.sid !== verified.sid || claims.org_id !== verified.org ||
+        audiences.length !== expected.length || !expected.every(a=>audiences.includes(a)) ||
+        claims.scope.split(" ").sort().join(" ") !== scopes.split(" ").sort().join(" ")) throw Error();
+  } catch {
+    throw new SmokeAuthError("Token does not match OAuth session, audience or requested scopes.");
   }
   return accessToken;
 }

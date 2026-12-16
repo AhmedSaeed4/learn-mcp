@@ -324,6 +324,7 @@ export function canApprovePurchaseOrder(input: {
   totalPkr: number;
   createdBy: string;
   approverId: string;
+  managerRequiredAtCreation?: boolean;
   maxSupervisorPkr?: number;
 }): { allowed: true } | { allowed: false; reason: string } {
   const maxSupervisorPkr =
@@ -341,6 +342,9 @@ export function canApprovePurchaseOrder(input: {
     return { allowed: true };
   }
   if (input.role === "supervisor") {
+    if (input.managerRequiredAtCreation && input.totalPkr <= maxSupervisorPkr) {
+      return { allowed: false, reason: "This order required a manager's approval at creation." };
+    }
     if (input.totalPkr <= maxSupervisorPkr) {
       return { allowed: true };
     }

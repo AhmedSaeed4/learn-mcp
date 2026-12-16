@@ -847,6 +847,10 @@ export async function getOAuthClientDisplayInfo(
 }
 
 /** Builds a request-scoped Better Auth instance backed by Cloudflare D1 (`env.AUTH_DB`). */
+export function requiresVerifiedInventoryUser(env: Pick<Env,"QUEUE_NAME_PREFIX">) {
+  return !["learn-mcp-step-21-dev","learn-mcp-step-21-test"].includes(env.QUEUE_NAME_PREFIX);
+}
+
 export function createAuth(
   env: Env,
   baseURL: string,
@@ -918,6 +922,7 @@ export function createAuth(
           if (!user) {
             return {};
           }
+          if (requiresVerifiedInventoryUser(env) && !await ownsVerifiedEmail(db, user)) return {};
           if (referenceId) {
             const verified = await verifyCallerFromD1(db, user.id, referenceId);
             return verified ? { org_id: verified.orgId } : {};

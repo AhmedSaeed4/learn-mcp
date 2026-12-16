@@ -58,6 +58,12 @@ export interface ReorderCandidateItem {
   qtyInTransitIn: number;
   minQty: number;
   shortfallQty: number;
+  projectedShortfallQty?: number;
+  incomingTransferQty?: number;
+  overdueTransferQty?: number;
+  outstandingPurchaseQty?: number;
+  overduePurchaseQty?: number;
+  suggestedBuyQty?: number | null;
   preferredSupplierCode: string | null;
   preferredSupplierName: string | null;
   preferredUnitPricePkr: number | null;
@@ -98,6 +104,7 @@ export interface ReorderFormPayload {
   effectiveRole: InventoryRole;
   priceVisibility: PriceVisibility;
   canWriteToDestination: boolean;
+  companyToday?: string;
   poManagerThresholdPkr: number | null;
   authorizedWarehouses: AccessibleWarehouseOption[];
   products: ReorderProductOption[];
@@ -106,7 +113,7 @@ export interface ReorderFormPayload {
     warehouseCode: string;
     supplierCode: string | null;
     dueDate: string;
-    lines: Array<{ sku: string; qty: number }>;
+    lines: Array<{ sku: string; qty: number; automatic?: boolean }>;
   };
   items: ReorderCandidateItem[];
   summary: string;

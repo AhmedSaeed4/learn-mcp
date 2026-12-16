@@ -18,6 +18,7 @@ interface DraftLine {
   id: string;
   sku: string;
   qtyInput: string;
+  automatic?: boolean;
 }
 
 interface PendingConfirmation {
@@ -168,14 +169,31 @@ function parseQtyForUnit(
   }
 }
 
-function defaultSuggestedBuyQty(item: ReorderCandidateItem): string {
-  const remainingShortfall = Math.max(
-    0,
-    item.shortfallQty - (item.suggestedTransferQty ?? 0),
-  );
-  const chosen =
-    remainingShortfall > 0 ? remainingShortfall : Math.max(1, item.shortfallQty);
-  return item.decimalPlaces === 0 ? String(Math.ceil(chosen)) : String(chosen);
+function expiryLabel(value: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "unavailable — request a new review";
+  return new Intl.DateTimeFormat(undefined, {
+    year:"numeric", month:"short", day:"numeric", hour:"numeric", minute:"2-digit",
+    second:"2-digit", timeZoneName:"short",
+  }).format(date);
+}
+
+function catalogEntry(data: ReorderFormPayload, supplier: string, sku: string) {
+  const entry = data.suppliers.find(s => s.code === supplier)?.products.find(p => p.sku === sku);
+  // Staff see active catalog links with the server-redacted price.
+  return entry && (data.priceVisibility === "redacted_for_staff" || (entry.agreedUnitPricePkr ?? 0) > 0)
+    ? entry : undefined;
+}
+
+function refreshSuggestions(data: ReorderFormPayload, supplier: string, previous: DraftLine[]) {
+  const manual = previous.filter(line => !line.automatic);
+  const suggestions = data.items.flatMap(item => {
+    const entry = catalogEntry(data,supplier,item.sku);
+    if (!entry || !item.suggestedBuyQty || item.suggestedBuyQty < entry.minOrderQty ||
+        manual.some(line => line.sku === item.sku)) return [];
+    return [{id:"suggested-"+item.sku,sku:item.sku,qtyInput:String(item.suggestedBuyQty),automatic:true}];
+  });
+  return [...manual,...suggestions.slice(0,5)];
 }
 
 export function ReorderFormView({
@@ -235,12 +253,16 @@ export function ReorderFormView({
   );
 
   const nextGuidanceRequest = useRef(createLatestRequest());
+  const draftEdited = useRef(false);
   const syncedHostPayloadRef = useRef<ReorderFormPayload | null>(null);
   const submitInFlightRef = useRef(false);
 
   useEffect(() => {
     if (!payload) return;
     if (syncedHostPayloadRef.current === payload) return;
+    const keepDraft = (draftEdited.current || !!uncertainOutcome) &&
+      syncedHostPayloadRef.current?.organizationId === payload.organizationId &&
+      warehouseCode === payload.warehouseCode;
     syncedHostPayloadRef.current = payload;
 
     // Invalidate any in-flight warehouse refresh from an older host payload.
@@ -252,36 +274,23 @@ export function ReorderFormView({
     setShowUnsupportedFallback(false);
     setPendingConfirmation(null);
     setTypedConfirmation("");
+    // A refresh invalidates confirmation but must not erase edits or reset retry protection.
+    if (keepDraft) return;
+    draftEdited.current = false;
     setUncertainOutcome(null);
     setCreatedPo(null);
     setDraftIdempotencyKey(makeKey("po-widget"));
 
     setWarehouseCode(payload.prefill.warehouseCode || payload.warehouseCode);
     setSupplierCode(
-      payload.prefill.supplierCode ?? payload.suppliers[0]?.code ?? "",
+      payload.prefill.supplierCode ?? "",
     );
     setDueDate(payload.prefill.dueDate);
     setNote("");
 
-    if (payload.prefill.lines.length > 0) {
-      setLines(
-        payload.prefill.lines.map((line, index) => ({
-          id: `line-${index}-${line.sku}`,
-          sku: line.sku,
-          qtyInput: String(line.qty),
-        })),
-      );
-    } else if (payload.products.length > 0) {
-      setLines([
-        {
-          id: "line-0",
-          sku: payload.products[0].sku,
-          qtyInput: "",
-        },
-      ]);
-    } else {
-      setLines([]);
-    }
+    setLines(payload.prefill.lines.map((line,index) => ({
+      id: "line-" + index, sku: line.sku, qtyInput: String(line.qty), automatic: line.automatic,
+    })));
   }, [payload]);
 
   const guidanceMatchesSelection = Boolean(
@@ -409,6 +418,7 @@ export function ReorderFormView({
   ]);
 
   function markDraftModified() {
+    draftEdited.current = true;
     setPendingConfirmation(null);
     setTypedConfirmation("");
     setFormError(null);
@@ -419,6 +429,9 @@ export function ReorderFormView({
   }
 
   function startNewOrder() {
+    draftEdited.current = true;
+    setLines([]);
+    setNote("");
     setCreatedPo(null);
     setPendingConfirmation(null);
     setTypedConfirmation("");
@@ -467,6 +480,7 @@ export function ReorderFormView({
       return;
     }
 
+    setLines(prev => refreshSuggestions(res.data, supplierCode, prev));
     setLocalPayload(res.data);
     setGuidanceState({ status: "ready", error: null });
   }
@@ -482,29 +496,10 @@ export function ReorderFormView({
   function applySuggestedItem(item: ReorderCandidateItem) {
     if (!guidanceMatchesSelection || createdPo) return;
     markDraftModified();
-    const suggestedQty = defaultSuggestedBuyQty(item);
-    setLines((prev) => {
-      const existing = prev.findIndex((row) => row.sku === item.sku);
-      if (existing >= 0) {
-        return prev.map((row, i) =>
-          i === existing ? { ...row, qtyInput: suggestedQty } : row,
-        );
-      }
-      if (prev.length === 1 && !prev[0].qtyInput.trim()) {
-        return [{ id: prev[0].id, sku: item.sku, qtyInput: suggestedQty }];
-      }
-      return [
-        ...prev,
-        { id: makeKey("line"), sku: item.sku, qtyInput: suggestedQty },
-      ];
-    });
-    if (
-      !supplierCode &&
-      item.preferredSupplierCode &&
-      activeData?.suppliers.some((s) => s.code === item.preferredSupplierCode)
-    ) {
-      setSupplierCode(item.preferredSupplierCode);
-    }
+    if (!activeData || !catalogEntry(activeData,supplierCode,item.sku) ||
+        lines.some(line => line.sku === item.sku)) return;
+    setLines(prev => [...prev, {id:makeKey("line"),sku:item.sku,
+      qtyInput:item.suggestedBuyQty ? String(item.suggestedBuyQty) : ""}]);
   }
 
   function validateForm(): {
@@ -555,6 +550,10 @@ export function ReorderFormView({
           error: `${entry.line.sku}: ${entry.parsed.error}`,
         };
       }
+      if (!activeData || !catalogEntry(activeData,supplierCode,entry.line.sku))
+        return {ok:false,error:entry.line.sku + ": No active supplier price. Choose another supplier or edit this line."};
+      if (entry.belowMoq !== null)
+        return {ok:false,error:entry.line.sku + ": Minimum order quantity is " + entry.belowMoq + "."};
       validatedLines.push({ sku: entry.line.sku, qty: entry.parsed.value });
     }
     return { ok: true, validatedLines };
@@ -615,6 +614,7 @@ export function ReorderFormView({
         setPendingConfirmation(null);
         setTypedConfirmation("");
         setUncertainOutcome(null);
+        draftEdited.current = false;
         setCreatedPo(res.data);
         return;
       }
@@ -704,6 +704,7 @@ export function ReorderFormView({
         setPendingConfirmation(null);
         setTypedConfirmation("");
         setUncertainOutcome(null);
+        draftEdited.current = false;
         setCreatedPo(res.data);
         return;
       }
@@ -804,7 +805,7 @@ export function ReorderFormView({
                   className="select"
                   value={warehouseCode}
                   disabled={
-                    isSubmitting ||
+                    isSubmitting || !!uncertainOutcome ||
                     guidanceState.status === "loading" ||
                     createdPo !== null
                   }
@@ -826,10 +827,12 @@ export function ReorderFormView({
                 <select
                   className="select"
                   value={supplierCode}
-                  disabled={isSubmitting || createdPo !== null}
+                  disabled={isSubmitting || !!uncertainOutcome || createdPo !== null || !guidanceMatchesSelection}
                   onChange={(e) => {
                     markDraftModified();
-                    setSupplierCode(e.target.value);
+                    const next = e.target.value;
+                    setSupplierCode(next);
+                    setLines(prev => refreshSuggestions(activeData,next,prev));
                   }}
                 >
                   <option value="">Select active supplier...</option>
@@ -841,6 +844,9 @@ export function ReorderFormView({
                 </select>
               </label>
 
+              {!supplierCode && <p role="status">No eligible supplier selected. Check active agreements and minimum quantities.</p>}
+              {activeData.companyToday && dueDate && dueDate < activeData.companyToday &&
+                <p role="alert">Past due in the company calendar. Check the date before confirming.</p>}
               {selectedSupplier && selectedSupplier.name.length > 22 && (
                 <div className="muted">{selectedSupplier.name} · {selectedSupplier.leadTimeDays} days lead time</div>
               )}
@@ -850,7 +856,7 @@ export function ReorderFormView({
                   type="date"
                   className="input"
                   value={dueDate}
-                  disabled={isSubmitting || createdPo !== null}
+                  disabled={isSubmitting || !!uncertainOutcome || createdPo !== null}
                   onChange={(e) => {
                     markDraftModified();
                     setDueDate(e.target.value);
@@ -866,7 +872,7 @@ export function ReorderFormView({
                   placeholder="Delivery instructions or urgency reason"
                   maxLength={240}
                   value={note}
-                  disabled={isSubmitting || createdPo !== null}
+                  disabled={isSubmitting || !!uncertainOutcome || createdPo !== null}
                   onChange={(e) => {
                     markDraftModified();
                     setNote(e.target.value);
@@ -922,8 +928,12 @@ export function ReorderFormView({
                   Check transfers first ({warehouseCode})
                 </h2>
               </div>
+              <p className="muted">Only on-time transfers and approved deliveries reduce the projected shortage. Confirm supplier dispatch. Pending approvals are excluded.</p>
               <div className="item-list">
-                {activeData.items.map((item) => (
+                {activeData.items.map((item) => {
+                  const link = catalogEntry(activeData,supplierCode,item.sku);
+                  const included = lines.some(line => line.sku === item.sku);
+                  return (
                   <div key={item.sku} className="item-row">
                     <div>
                       <div>
@@ -932,7 +942,7 @@ export function ReorderFormView({
                       <div className="muted">
                         Available: {item.qtyOnHand} {item.unitCode} · Minimum:{" "}
                         {item.minQty} {item.unitCode} · In-transit:{" "}
-                        {item.qtyInTransitIn} {item.unitCode} · Shortfall:{" "}
+                        {item.qtyInTransitIn} {item.unitCode} · Physical shortage:{" "}
                         {item.shortfallQty} {item.unitCode}
                       </div>
                       <div className="muted">
@@ -943,23 +953,27 @@ export function ReorderFormView({
                         ) : null}
                         {item.guidance}
                       </div>
+                      {!link && <div className="muted">No active agreement with the selected supplier.</div>}
+                      {link && !!item.suggestedBuyQty && item.suggestedBuyQty < link.minOrderQty &&
+                        <div className="muted">Below supplier minimum ({link.minOrderQty} {item.unitCode}). Review manually.</div>}
                     </div>
                     <div>
                       <button
                         type="button"
                         className="btn"
                         disabled={
-                          !canWriteSelectedWarehouse ||
-                          isSubmitting ||
+                          !link || included || !canWriteSelectedWarehouse ||
+                          isSubmitting || !!uncertainOutcome ||
                           createdPo !== null
                         }
                         onClick={() => applySuggestedItem(item)}
                       >
-                        Use for PO
+                        {included ? "In draft" : item.suggestedBuyQty ? "Use for PO" : "Add manually"}
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           )}
@@ -975,7 +989,7 @@ export function ReorderFormView({
                 type="button"
                 className="btn"
                 disabled={
-                  isSubmitting ||
+                  isSubmitting || !!uncertainOutcome ||
                   createdPo !== null ||
                   activeData.products.length === 0
                 }
@@ -985,7 +999,7 @@ export function ReorderFormView({
                     ...prev,
                     {
                       id: makeKey("line"),
-                      sku: activeData.products[0]?.sku ?? "",
+                      sku: "",
                       qtyInput: "",
                     },
                   ]);
@@ -1006,6 +1020,7 @@ export function ReorderFormView({
               </p>
             )}
 
+            {lines.length === 0 && <p role="status">No draft lines. Add a line to enter your own quantity.</p>}
             <div className="table-wrap">
               <table className="table draft">
                 <thead>
@@ -1036,13 +1051,13 @@ export function ReorderFormView({
                           aria-label={`Product line ${idx + 1}`}
                           className="select"
                           value={entry.line.sku}
-                          disabled={isSubmitting || createdPo !== null}
+                          disabled={isSubmitting || !!uncertainOutcome || createdPo !== null}
                           onChange={(e) => {
                             markDraftModified();
                             const nextSku = e.target.value;
                             setLines((prev) =>
                               prev.map((row) =>
-                                row.id === entry.line.id ? { ...row, sku: nextSku } : row,
+                                row.id === entry.line.id ? { ...row, sku: nextSku, automatic:false } : row,
                               ),
                             );
                           }}
@@ -1054,7 +1069,9 @@ export function ReorderFormView({
                             </option>
                           ))}
                         </select>
-                        {entry.product && entry.product.productName.length > 24 && <div className="muted">{entry.product.productName}</div>}
+                        {entry.product && <div className="draft-product"><strong>{entry.product.productName}</strong> · {entry.product.sku}</div>}
+                        {entry.line.sku && !catalogEntry(activeData,supplierCode,entry.line.sku) &&
+                          <div role="status">No active agreement. Edit or remove this line before review.</div>}
                         {guidanceMatchesSelection && activeData.items.some(item =>
                           item.sku === entry.line.sku && item.internalTransferRecommended
                         ) && <div className="pill pill-info">Consider a transfer</div>}
@@ -1073,14 +1090,14 @@ export function ReorderFormView({
                           
                           value={entry.line.qtyInput}
                           placeholder={entry.product?.decimalPlaces === 0 ? "0" : "0.00"}
-                          disabled={isSubmitting || createdPo !== null}
+                          disabled={isSubmitting || !!uncertainOutcome || createdPo !== null}
                           onChange={(e) => {
                             markDraftModified();
                             const nextVal = e.target.value;
                             setLines((prev) =>
                               prev.map((row) =>
                                 row.id === entry.line.id
-                                  ? { ...row, qtyInput: nextVal }
+                                  ? { ...row, qtyInput: nextVal, automatic:false }
                                   : row,
                               ),
                             );
@@ -1111,9 +1128,8 @@ export function ReorderFormView({
                         <button
                           type="button"
                           className="btn"
-                          disabled={
-                            isSubmitting || createdPo !== null || lines.length <= 1
-                          }
+                          aria-label={`Remove line ${idx+1}`}
+                          disabled={isSubmitting || !!uncertainOutcome || createdPo !== null}
                           onClick={() => {
                             markDraftModified();
                             setLines((prev) =>
@@ -1227,7 +1243,7 @@ export function ReorderFormView({
               <p className="muted">
                 Creating this PO saves a Stockroom request awaiting internal approval — it
                 does not claim the supplier has received an order. Token expires at{" "}
-                {pendingConfirmation.expiresAt}.
+                <time dateTime={pendingConfirmation.expiresAt}>{expiryLabel(pendingConfirmation.expiresAt)}</time>.
               </p>
               <label className="field-label" style={{ maxWidth: "340px" }}>
                 <span>

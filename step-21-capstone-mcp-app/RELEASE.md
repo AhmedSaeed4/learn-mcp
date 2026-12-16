@@ -84,7 +84,7 @@ If interrupted, first stop every writer. Check the private temp directory for an
 
 **First release and rollback**
 
-After private check, close the relay and revoke operator access. Configure only the main-only `step-21-staging` environment with the normal account and subdomain variables, `STOCKROOM_SMOKE_ORG` from identify and `STOCKROOM_SMOKE_WAREHOUSE=WH-SMOKE`. Store only the reader email and password as smoke secrets alongside the separate CI token and staging migration secret above. Run `npm run smoke -- staging --check-config` with those smoke inputs locally. No manager, setup, provider or signing credentials belong in GitHub. Use the normal reviewed main workflow. Existing isolated tests, smoke validation, Worker binding check, migrations, build, deployment, public discovery, unauthenticated challenge and fresh authenticated MCP checks must all pass. This first normal staging deployment enables workers.dev and queue consumers. Keep previews off. Record version, SHA and redacted outcomes. Stop before production approval. The installed Better Auth adds a UserInfo audience with openid. Review production's unchanged scope request separately before promotion.
+After private check, close the relay and revoke operator access. Configure only the main-only `step-21-staging` environment with the normal account and subdomain variables, `STOCKROOM_SMOKE_ORG` from identify and `STOCKROOM_SMOKE_WAREHOUSE=WH-SMOKE`. Store only the reader email and password as smoke secrets alongside the separate CI token and staging migration secret above. Run `npm run smoke -- staging --check-config` with those smoke inputs locally. No manager, setup, provider or signing credentials belong in GitHub. Use the normal reviewed main workflow. Existing isolated tests, smoke validation, Worker binding check, migrations, build, deployment, public discovery, unauthenticated challenge and fresh authenticated MCP checks must all pass. This first normal staging deployment enables workers.dev and queue consumers. Keep previews off. Record version, SHA and redacted outcomes. Stop before production approval. The installed Better Auth adds a UserInfo audience with openid. Both smoke clients omit that scope to keep the MCP audience exclusive.
 
 If publication or smoke fails, withhold approval and stop writes. Disable staging workers.dev, previews and any unexpected routes, pause consumers and reconcile running jobs. With separate operator approval restore only a known compatible staging version. Version rollback alone does not revert routes, consumers, secrets or schemas. Recheck isolation and private access before recovery. If there is no known good version, keep staging inaccessible. Never reset data or change production.
 
@@ -92,7 +92,7 @@ If publication or smoke fails, withhold approval and stop writes. Disable stagin
 
 In Step 20, a single static `STOCKROOM_SMOKE_TOKEN` stored in GitHub secrets expired if a maintainer approved `production` hours after `staging` ran. Step 21 eliminates static access tokens:
 1. `scripts/smoke-auth.ts` (`mintReadOnlySmokeToken`) performs a fresh OAuth 2.1 Dynamic Client Registration + PKCE S256 login against the target environment's `/api/auth` endpoints immediately before MCP calls.
-2. Staging requests **only** `stockroom:read`. Production retains `openid profile email stockroom:read` with `resource=${origin}/mcp`, refusing any token with a different `aud`, unexpected scopes, or DPoP binding.
+2. Staging and production each request **only** `stockroom:read` with `resource=${origin}/mcp`, refusing any token with a different `aud`, unexpected scopes, or DPoP binding.
 3. `staging` mints a staging-scoped token before staging smoke; after human approval, `production` mints a brand-new production-scoped token for `learn-mcp-step-21/mcp`. Tokens stay in memory only and are never printed to logs or uploaded as artifacts.
 
 ## 4. Schema Migration Order
@@ -142,3 +142,13 @@ Always apply D1 and Neon migrations **before** deploying Worker code that querie
    npm run smoke -- production
    ```
 5. **Database recovery limits**  A Worker rollback changes the code serving subsequent requests. Check running jobs separately. Database schemas and committed rows are unchanged. Migration 0006 replaces a constraint. Verify schema, queue payload and Workflow compatibility with the previous version before rollback. Rehearse data recovery on isolated copies and reconcile outstanding movements before reopening traffic.
+
+## Existing hosted inventory access
+
+A hosted account can sign in to request verification. Inventory access requires a verified D1 identity even for a company creator. On staging, sign in to the matching account, open /invitations, request verification and use the original link in the same session. If delivery is unavailable, stop and ask the operator to check the staging recipient list and delivery configuration. Sign in again and reconnect after verification. Production has no configured mail delivery in this implementation. Confirm existing verified identities before rollout. New production onboarding remains blocked pending a reviewed delivery path. Never change verification flags manually.
+
+## Receipt and retry checks
+
+Record only units actually handled. Units still expected on a later delivery stay outstanding. Record damaged units and confirmed final shortages separately with a discrepancy note. Neither increases usable stock. Both reduce the remaining balance. A replacement after a final loss needs a separately authorized, documented receipt against a new order or transfer, or the normal reviewed manual receipt voucher with the original reference. Never change the original ledger or receive a final loss twice.
+
+After a lost response retry the identical draft with its original attempt ID. Check any matching open PO by reference before proceeding. Starting a new order clears the draft and cannot authorize a duplicate. A supervisor may approve only within both the original and current limits. A past date is permitted for historical entries after reviewing the company-local warning.

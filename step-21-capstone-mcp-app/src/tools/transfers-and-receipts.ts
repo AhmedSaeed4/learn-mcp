@@ -20,8 +20,8 @@ import {
   resolveReceiptTargetWarehouseFromDb,
 } from "../db/inventory";
 import { addDaysToDateStr, getLocalDateTimeParts } from "../inventory/calendar";
-import { formatUnitQuantity, visiblePkrOrNull } from "../inventory/money";
-import { buildTransferSuggestionView } from "../inventory/redaction";
+import { parseUnitQuantityMillis, formatUnitQuantity, visiblePkrOrNull } from "../inventory/money";
+import { chooseSupplier, purchasePrefill, reorderItem } from "../inventory/reorder";
 import {
   confirmationInputFields,
   confirmationRequiredOutputSchema,
@@ -65,6 +65,7 @@ const openReorderFormOutputSchema = z.object({
   effectiveRole: z.enum(["staff", "supervisor", "manager"]),
   priceVisibility: z.enum(["visible", "redacted_for_staff"]),
   canWriteToDestination: z.boolean(),
+  companyToday: z.string(),
   poManagerThresholdPkr: z.number().int().positive().nullable(),
   authorizedWarehouses: z.array(
     z.object({
@@ -104,6 +105,7 @@ const openReorderFormOutputSchema = z.object({
       z.object({
         sku: z.string(),
         qty: z.number(),
+        automatic: z.boolean(),
       }),
     ),
   }),
@@ -117,6 +119,12 @@ const openReorderFormOutputSchema = z.object({
       qtyInTransitIn: z.number(),
       minQty: z.number(),
       shortfallQty: z.number(),
+      projectedShortfallQty: z.number(),
+      incomingTransferQty: z.number(),
+      overdueTransferQty: z.number(),
+      outstandingPurchaseQty: z.number(),
+      overduePurchaseQty: z.number(),
+      suggestedBuyQty: z.number().nullable(),
       preferredSupplierCode: z.string().nullable(),
       preferredSupplierName: z.string().nullable(),
       preferredUnitPricePkr: z.number().nullable(),
@@ -230,7 +238,7 @@ export function registerTransferAndReceiptTools(server: McpServer): void {
       {
         title: "Reorder & Transfer Plan Form",
         description:
-          "Prepare a reorder plan or supplier purchase order for a warehouse. Checks spare stock in other authorized warehouses for internal transfers first (without exposing unauthorized warehouses or moving stock automatically), loads suppliers and active SKUs, highlights PKR 50,000+ manager approval to authorized reviewers (prices hidden for staff), and hands off to create_purchase_order via explicit user confirmation. Opens the Reorder Form widget and gives plain-text manual steps.",
+          "Prepare a reorder plan or supplier purchase order for a warehouse. Checks spare stock in other authorized warehouses for internal transfers first (without exposing unauthorized warehouses or moving stock automatically), loads suppliers and active SKUs, highlights the company manager approval threshold to authorized reviewers (prices hidden for staff), and hands off to create_purchase_order via explicit user confirmation. Opens the Reorder Form widget and gives plain-text manual steps.",
         inputSchema: openReorderFormInputSchema,
         outputSchema: openReorderFormOutputSchema,
         annotations: {
@@ -313,65 +321,14 @@ export function registerTransferAndReceiptTools(server: McpServer): void {
           const role = destAuth.decision.effectiveRole;
           const showPrices = canViewPurchasePrices(role);
           const priceVisibility = showPrices ? "visible" : "redacted_for_staff";
-          const items = loaded.candidates.map((c) => {
-            const shortfallQty = formatUnitQuantity(c.shortfallMillis, c.decimalPlaces);
-            const suggestion = buildTransferSuggestionView({
-              sku: c.sku,
-              productName: c.productName,
-              unitCode: c.unitCode,
-              decimalPlaces: c.decimalPlaces,
-              shortfallQty,
-              bestSource: c.bestSource
-                ? {
-                    warehouseId: c.bestSource.warehouseId,
-                    warehouseCode: c.bestSource.warehouseCode,
-                    warehouseName: c.bestSource.warehouseName,
-                    spareQty: formatUnitQuantity(
-                      c.bestSource.spareQtyMillis,
-                      c.decimalPlaces,
-                    ),
-                    suggestedQty: formatUnitQuantity(
-                      c.bestSource.suggestedQtyMillis,
-                      c.decimalPlaces,
-                    ),
-                  }
-                : null,
-              accessibleWarehouseIds: accessibleIds,
-            });
-            return {
-              sku: c.sku,
-              productName: c.productName,
-              unitCode: c.unitCode,
-              decimalPlaces: c.decimalPlaces,
-              qtyOnHand: formatUnitQuantity(c.qtyOnHandMillis, c.decimalPlaces),
-              qtyInTransitIn: formatUnitQuantity(
-                c.qtyInTransitInMillis,
-                c.decimalPlaces,
-              ),
-              minQty: formatUnitQuantity(c.minQtyMillis, c.decimalPlaces),
-              shortfallQty,
-              preferredSupplierCode: c.preferredSupplierCode,
-              preferredSupplierName: c.preferredSupplierName,
-              preferredUnitPricePkr: visiblePkrOrNull(
-                role,
-                c.preferredUnitPricePaisa,
-              ),
-              internalTransferRecommended: suggestion.internalTransferRecommended,
-              sourceDetailsVisible: suggestion.sourceDetailsVisible,
-              sourceWarehouseCode: suggestion.sourceWarehouseCode,
-              sourceWarehouseName: suggestion.sourceWarehouseName,
-              sourceSpareQty: suggestion.sourceSpareQty,
-              suggestedTransferQty: suggestion.suggestedTransferQty,
-              guidance: suggestion.guidance,
-            };
-          });
-
+          const items = loaded.candidates.map(c => reorderItem(c, role, accessibleIds));
+          const activeSkus = new Set(loaded.products.map(p => p.sku));
           const supplierList = loaded.suppliers.map((s) => ({
             code: s.code,
             name: s.name,
             leadTimeDays: s.leadTimeDays,
             products: s.products
-              .filter((p) => p.active)
+              .filter((p) => p.active && activeSkus.has(p.sku) && p.agreedUnitPricePaisa > 0n)
               .map((p) => ({
                 sku: p.sku,
                 agreedUnitPricePkr: visiblePkrOrNull(role, p.agreedUnitPricePaisa),
@@ -387,61 +344,58 @@ export function registerTransferAndReceiptTools(server: McpServer): void {
             decimalPlaces: p.decimalPlaces,
           }));
 
-          const preferredSupplier =
-            (input.supplierCode &&
-              supplierList.find((s) => s.code === input.supplierCode)?.code) ||
-            items.find((i) => i.preferredSupplierCode)?.preferredSupplierCode ||
-            supplierList[0]?.code ||
-            null;
-
+          if (input.requestedQty !== undefined && !input.sku)
+            return toolError("Specify a SKU for the requested quantity.");
+          if (input.supplierCode && !supplierList.some(s => s.code === input.supplierCode))
+            return toolError("Choose an active supplier. The requested supplier is unavailable.");
+          const requested = productList.find(p => p.sku === input.sku);
+          if (input.sku && !requested) return toolError("Choose an active product SKU.");
+          if (requested && input.requestedQty !== undefined)
+            parseUnitQuantityMillis(input.requestedQty, requested.decimalPlaces, requested.sku);
+          const preferredSupplier = chooseSupplier(supplierList, items, input.supplierCode, input.sku, input.requestedQty);
+          const catalog = supplierList.find(s => s.code === preferredSupplier)?.products ?? [];
           const todayLocal = getLocalDateTimeParts(
             Date.now(),
             loaded.settings.timezone,
           ).dateStr;
           const defaultDueDate = addDaysToDateStr(todayLocal, 3);
 
-          const prefillLines: Array<{ sku: string; qty: number }> = [];
-          if (input.sku) {
-            const matchedCandidate = items.find((i) => i.sku === input.sku);
-            prefillLines.push({
-              sku: input.sku,
-              qty:
-                input.requestedQty ??
-                (matchedCandidate && matchedCandidate.shortfallQty > 0
-                  ? matchedCandidate.shortfallQty
-                  : 1),
-            });
-          } else {
-            for (const c of items.slice(0, 5)) {
-              prefillLines.push({
-                sku: c.sku,
-                qty: c.shortfallQty > 0 ? c.shortfallQty : 1,
-              });
-            }
-            if (prefillLines.length === 0 && productList[0]) {
-              prefillLines.push({
-                sku: productList[0].sku,
-                qty: input.requestedQty ?? 1,
-              });
-            }
-          }
-
-          const textLines = items.map(
-            (item) =>
-              `- ${item.sku} (${item.productName}): on hand ${item.qtyOnHand}/${item.minQty} ${item.unitCode} -> ${item.guidance}`,
-          );
-          const manualStep = destAuth.decision.canWrite
+          const prefillLines = purchasePrefill(items, catalog, input.sku, input.requestedQty);
+          const invalidLine = prefillLines.find(line => {
+            const agreement = catalog.find(p => p.sku === line.sku);
+            return !agreement || line.qty < agreement.minOrderQty;
+          });
+          const textLines = items.map(item => {
+            const link = catalog.find(p => p.sku === item.sku);
+            const quantity = input.requestedQty ?? item.suggestedBuyQty;
+            const reason = !link ? " No active agreement with the selected supplier."
+              : quantity && quantity < link.minOrderQty
+                ? " Below supplier minimum of " + link.minOrderQty + ". Review manually." : "";
+            return "- " + item.sku + " (" + item.productName + "): on hand " + item.qtyOnHand +
+              "/" + item.minQty + " " + item.unitCode + ", physical shortage " + item.shortfallQty +
+              ". " + item.guidance + reason;
+          });
+          const manualStep = invalidLine
+            ? "Draft retained. Resolve the missing agreement or supplier minimum for " + invalidLine.sku + " before review."
+            : !prefillLines.length
+            ? "No automatic purchase lines. Review guidance before requesting a manual override."
+            : destAuth.decision.canWrite
             ? `Manual next step: review lines and ask to run create_purchase_order for ${destAuth.warehouse.code} (due ${defaultDueDate}) with explicit confirmation.`
             : `Read-only access on ${destAuth.warehouse.code}: ask a manager or write-enabled user to submit create_purchase_order or an internal transfer.`;
           const summary =
             (items.length === 0
               ? `No low-stock reorder candidates in ${destAuth.warehouse.code}. `
               : `Reorder plan for ${destAuth.warehouse.code} (${items.length} item(s)):\n${textLines.join("\n")}\n`) +
+            "Expected supply excludes pending and overdue orders. Confirm supplier dispatch. " +
+            (preferredSupplier ? "" : "No eligible supplier selected. Check active agreements and minimum quantities. ") +
+            "Supplier: " + (preferredSupplier ?? "unselected") + ". Draft: " +
+            (prefillLines.map(l => l.sku + " × " + l.qty).join(", ") || "no suggested lines") + ". " +
             manualStep;
 
           return {
             content: [{ type: "text", text: summary }],
             structuredContent: {
+              companyToday: todayLocal,
               organizationId: destAuth.tenant.orgId,
               warehouseCode: destAuth.warehouse.code,
               warehouseName: destAuth.warehouse.name,

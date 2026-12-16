@@ -20,6 +20,7 @@ import {
   findInvitationDetailsForEmail,
   getOAuthClientDisplayInfo,
   handleBetterAuthRequest,
+  requiresVerifiedInventoryUser,
   ownsVerifiedEmail,
   listPendingInvitationsForEmail,
   listUserCompaniesFromD1,
@@ -104,7 +105,7 @@ function isPublicOAuthPath(pathname: string): boolean {
 
 function isAllowedMcpOrigin(request: Request, baseURL: string): boolean {
   const originHeader = request.headers.get("origin");
-  if (!originHeader) {
+  if (originHeader === null) {
     return true;
   }
 
@@ -122,10 +123,12 @@ function isAllowedMcpOrigin(request: Request, baseURL: string): boolean {
     return false;
   }
 
+  if (originHeader !== parsedOrigin.origin) return false;
   if (parsedOrigin.origin === new URL(baseURL.trim()).origin) {
     return true;
   }
 
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(new URL(baseURL).hostname)) return false;
   const hostname = parsedOrigin.hostname.toLowerCase();
   return (
     hostname === "localhost" ||
@@ -388,6 +391,9 @@ async function handleMcpRequest(
           "Could not verify company membership right now. Retry the call.",
         );
       }
+      if (tenant && requiresVerifiedInventoryUser(workerEnv) && !tenant.emailVerified) {
+        return jsonRpcErrorResponse(403, -32000, "Verify your email before accessing inventory. Open /invitations or contact the operator.");
+      }
       if (!tenant) {
         return jsonRpcErrorResponse(
           403,
@@ -622,8 +628,8 @@ export function createWorkerHandler(
           return jsonRpcErrorResponse(403, -32000, "Origin not allowed.");
         }
         if (request.method === "OPTIONS") {
-          const preflight = await mcpHandler(request, workerEnv, ctx);
-          return withMcpCors(preflight, request);
+          // Preflight has no OAuth session and must never dispatch a tool.
+          return withMcpCors(new Response(null, {status:200}), request);
         }
       }
 

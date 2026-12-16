@@ -202,7 +202,7 @@ export async function runSmoke(
         origin,
         email: smokeEmail,
         password: smokePassword,
-        organizationId: mode === "staging" ? org : undefined,
+        organizationId: org,
       });
       activeToken = minted.accessToken;
       expected = readOnlyIdentity(activeToken, mcpUrl);
@@ -285,9 +285,9 @@ export async function runSmoke(
             structuredContent: z.object({
               organizationId: z.literal(expected.organizationId),
               effectiveRole: z.literal("staff"),
-              warehouses: mode === "staging" ? z.array(z.object({
+              warehouses: z.array(z.object({
                 code:z.literal(warehouse),active:z.literal(true),canWrite:z.literal(false),accessKind:z.literal("permanent"),
-              })).length(1) : z.array(z.object({code:z.string(),active:z.literal(true)})).min(1).refine(rows=>rows.some(row=>row.code===warehouse)),
+              })).length(1),
             }),
           }),
         })

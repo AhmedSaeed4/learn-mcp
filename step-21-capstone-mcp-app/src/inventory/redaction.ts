@@ -62,7 +62,7 @@ export function buildTransferSuggestionView(input: {
   } | null;
   accessibleWarehouseIds: ReadonlySet<string>;
 }): TransferSuggestionItem {
-  if (!input.bestSource) {
+  if (!input.bestSource || input.shortfallQty <= 0) {
     return {
       sku: input.sku,
       productName: input.productName,
@@ -75,7 +75,7 @@ export function buildTransferSuggestionView(input: {
       sourceWarehouseName: null,
       sourceSpareQty: null,
       suggestedTransferQty: null,
-      guidance:
+      guidance: input.shortfallQty <= 0 ? "No additional transfer or purchase needed." :
         "No spare stock above minimum in other company warehouses; prepare a supplier purchase order.",
     };
   }
@@ -115,4 +115,11 @@ export function buildTransferSuggestionView(input: {
     suggestedTransferQty: input.bestSource.suggestedQty,
     guidance: `Internal transfer recommended before buying: ${input.bestSource.warehouseCode} has ${input.bestSource.spareQty} ${input.unitCode} spare above minimum (suggest transferring ${input.bestSource.suggestedQty} ${input.unitCode}).`,
   };
+}
+
+export function correctionAuditView<T extends {reason:string;requestedBy:string;decidedBy:string|null}>(
+  row:T, role:InventoryRole,
+) {
+  return canViewPurchasePrices(role) ? row :
+    {...row, reason:"Restricted", requestedBy:"Restricted", decidedBy:null};
 }

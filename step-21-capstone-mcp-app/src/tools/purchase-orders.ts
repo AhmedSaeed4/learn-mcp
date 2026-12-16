@@ -1,3 +1,4 @@
+import { getLocalDateTimeParts } from "../inventory/calendar";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
@@ -146,7 +147,7 @@ export function registerPurchaseOrderTools(server: McpServer): void {
       {
         title: "Create Purchase Order Request",
         description:
-          "Create a multi-line supplier purchase order request in an assigned write-enabled warehouse using server-stored agreed supplier prices (Staff prices are kept hidden). Requires confirmation; orders above PKR 50,000 require manager approval by another user.",
+          "Create a multi-line supplier purchase order request in an assigned write-enabled warehouse using server-stored agreed supplier prices (Staff prices are kept hidden). Requires confirmation; orders above the company threshold require manager approval by another user.",
         inputSchema: createPoInputSchema,
         outputSchema: z.union([
           createPoOutputSchema,
@@ -213,14 +214,16 @@ export function registerPurchaseOrderTools(server: McpServer): void {
         const priceSummaryForPrompt =
           role === "staff"
             ? "agreed prices hidden for staff role"
-            : `total ${visiblePkrText(role, preview.totalPaisa)}`;
+            : `total ${visiblePkrText(role, preview.totalPaisa)}, requires ${preview.requiresManager ? "manager" : "supervisor or manager"} approval`;
 
         const gate = await requireConfirmation({
           caller,
           ctx,
           tool: "create_purchase_order",
           boundArgs,
-          summary: `Create purchase order request for supplier ${preview.supplierCode} ("${preview.supplierName}") delivering to ${preAuth.warehouse.code} by ${input.dueDate} (${preview.resolvedLines.map((l) => `${l.sku} x ${formatUnitQuantity(l.qtyMillis, l.decimalPlaces)}`).join(", ")}; ${priceSummaryForPrompt})?`,
+          summary: (input.dueDate < getLocalDateTimeParts(Date.now(), preview.timezone).dateStr
+            ? "Warning: delivery is already past due in " + preview.timezone + ". " : "") +
+            `Create purchase order request for supplier ${preview.supplierCode} ("${preview.supplierName}") delivering to ${preAuth.warehouse.code} by ${input.dueDate} (${preview.resolvedLines.map((l) => `${l.sku} x ${formatUnitQuantity(l.qtyMillis, l.decimalPlaces)}`).join(", ")}; ${priceSummaryForPrompt})?`,
           typedValue: preview.supplierCode,
           typedNoun: "the supplier code shown above",
           confirmationToken: input.confirmationToken,
@@ -336,7 +339,7 @@ export function registerPurchaseOrderTools(server: McpServer): void {
       {
         title: "Approve or Reject Purchase Order",
         description:
-          "Approve or reject a pending purchase order internally. Never allows self-approval. Supervisors may approve up to PKR 50,000 in assigned write warehouses; orders above PKR 50,000 require a manager. Does not transmit to external supplier systems.",
+          "Approve or reject a pending purchase order internally. Never allows self-approval. Supervisors need write access and must meet both creation and current company limits. Does not transmit to external supplier systems.",
         inputSchema: approvePoInputSchema,
         outputSchema: z.union([
           approvePoOutputSchema,
@@ -359,6 +362,7 @@ export function registerPurchaseOrderTools(server: McpServer): void {
           po: Awaited<ReturnType<typeof getPurchaseOrderFromDb>>;
           settings: {
             orgId: string;
+            timezone: string;
             poManagerThresholdPkr: number;
             updatedAt: string | null;
           };
@@ -412,6 +416,7 @@ export function registerPurchaseOrderTools(server: McpServer): void {
             totalPkr: paisaToPkrNumber(po.totalPaisa),
             createdBy: po.createdBy,
             approverId: preAuth.tenant.userId,
+            managerRequiredAtCreation: po.requiresManager,
             maxSupervisorPkr: poData.settings.poManagerThresholdPkr,
           });
           if (!check.allowed) return toolError(check.reason);
@@ -436,7 +441,9 @@ export function registerPurchaseOrderTools(server: McpServer): void {
           ctx,
           tool: "approve_purchase_order",
           boundArgs,
-          summary: `${input.decision === "approve" ? "Approve" : "Reject"} purchase order ${po.poNumber} for ${po.warehouseCode} (${po.supplierCode}, ${visiblePkrText(role, po.totalPaisa)}, due ${po.dueDate})? Internal approval only; send order details manually to supplier.`,
+          summary: (po.dueDate < getLocalDateTimeParts(Date.now(), poData.settings.timezone).dateStr
+            ? "Warning: delivery is already past due in " + poData.settings.timezone + ". " : "") +
+            `${input.decision === "approve" ? "Approve" : "Reject"} purchase order ${po.poNumber} for ${po.warehouseCode} (${po.supplierCode}, ${visiblePkrText(role, po.totalPaisa)}, due ${po.dueDate})? Internal approval only; send order details manually to supplier.`,
           typedValue: po.poNumber,
           typedNoun: "the PO number shown above",
           confirmationToken: input.confirmationToken,
@@ -622,7 +629,7 @@ export function registerPurchaseOrderTools(server: McpServer): void {
             `- ${l.sku} (${l.productName}): ordered ${l.qtyOrdered} ${l.unitCode}, usable ${l.qtyUsableReceived}, damaged ${l.qtyDamaged}, short ${l.qtyShortage}, remaining ${l.qtyRemaining}`,
         );
         const summary =
-          `${po.poNumber} (${po.status}${po.isOverdue ? ", OVERDUE" : ""}) — ${po.supplierName} (${po.supplierCode}) -> ${po.warehouseCode}, due ${po.dueDate}${priceNote}.\n` +
+          `${po.poNumber} (${po.status}${po.isOverdue ? ", OVERDUE" : ""}) — ${po.supplierName} (${po.supplierCode}) -> ${po.warehouseCode}, due ${po.dueDate}${priceNote}.${po.status === "pending_approval" ? (po.requiresManager ? " Manager approval required." : " Supervisor or manager approval required.") : ""}\n` +
           lineText.join("\n");
 
         return {
