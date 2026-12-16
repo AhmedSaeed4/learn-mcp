@@ -648,6 +648,28 @@ describe("Step 21 Prompt 5 React screen views (jsdom)", () => {
     await noScopeRender.unmount();
   });
 
+  it("waits for a supplier before warning about missing agreements", async () => {
+    const payload = reorderFixture();
+    payload.prefill.supplierCode = null;
+    payload.prefill.lines = [];
+    payload.suppliers.push({code:"OTHER", name:"Other mill", leadTimeDays:1, products:[]});
+    const callTool = vi.fn();
+    const rendered = await renderWidget(<ReorderFormView widget={{
+      app: makeMockApp(), isConnected: true, connectionError: null, hostContext: undefined,
+      isStreamingInput: false, payload, payloadError: null, superseded: false, callTool,
+    }} />);
+    const root = rendered.container;
+    const supplier = root.querySelectorAll("select")[1]!;
+    expect(root.textContent).toContain("Select a supplier to check");
+    expect(root.textContent).not.toContain("No active agreement");
+    await setInputValue(supplier, "OTHER");
+    expect(root.textContent).toContain("No active agreement with the selected supplier");
+    await setInputValue(supplier, "SUP-RICE");
+    expect(root.textContent).not.toContain("No active agreement");
+    expect(callTool).not.toHaveBeenCalled();
+    await rendered.unmount();
+  });
+
   it("refreshes only automatic suggestions and keeps manual lines with invalid supplier prices",async()=>{
     const payload=reorderFixture();
     payload.companyToday="2026-12-21";
@@ -671,6 +693,9 @@ describe("Step 21 Prompt 5 React screen views (jsdom)", () => {
     expect(rendered.container.textContent).toContain("No active agreement");
     await setInputValue(supplier,"SUP-RICE");
     await setInputValue(qty()!,"19");
+    await setInputValue(supplier,"");
+    expect(qty()?.value).toBe("19");
+    expect(rendered.container.textContent).not.toMatch(/No active agreement|No active price|Pending valid supplier prices/);
     await setInputValue(supplier,"OTHER");
     expect(qty()?.value).toBe("19");
     await rendered.rerender(<ReorderFormView widget={{

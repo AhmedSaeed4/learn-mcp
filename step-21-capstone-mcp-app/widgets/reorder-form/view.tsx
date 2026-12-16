@@ -842,7 +842,13 @@ export function ReorderFormView({
                 </select>
               </label>
 
-              {!supplierCode && <p role="status">No eligible supplier selected. Check active agreements and minimum quantities.</p>}
+              {!selectedSupplier && (
+                <p role="status">
+                  {activeData.suppliers.length
+                    ? "Select a supplier to check product availability and minimum quantities."
+                    : "No active suppliers are available for this order."}
+                </p>
+              )}
               {activeData.companyToday && dueDate && dueDate < activeData.companyToday &&
                 <p role="alert">Past due in the company calendar. Check the date before confirming.</p>}
               {selectedSupplier && selectedSupplier.name.length > 22 && (
@@ -951,7 +957,7 @@ export function ReorderFormView({
                         ) : null}
                         {item.guidance}
                       </div>
-                      {!link && <div className="muted">No active agreement with the selected supplier.</div>}
+                      {selectedSupplier && !link && <div className="muted">No active agreement with the selected supplier.</div>}
                       {link && !!item.suggestedBuyQty && item.suggestedBuyQty < link.minOrderQty &&
                         <div className="muted">Below supplier minimum ({link.minOrderQty} {item.unitCode}). Review manually.</div>}
                     </div>
@@ -1068,7 +1074,7 @@ export function ReorderFormView({
                           ))}
                         </select>
                         {entry.product && <div className="draft-product product"><Product name={entry.product.productName}/><strong>{entry.product.productName}</strong> · {entry.product.sku}</div>}
-                        {entry.line.sku && !catalogEntry(activeData,supplierCode,entry.line.sku) &&
+                        {selectedSupplier && entry.line.sku && !catalogEntry(activeData,supplierCode,entry.line.sku) &&
                           <div role="status">No active agreement. Edit or remove this line before review.</div>}
                         {guidanceMatchesSelection && activeData.items.some(item =>
                           item.sku === entry.line.sku && item.internalTransferRecommended
@@ -1113,7 +1119,7 @@ export function ReorderFormView({
                           <td data-label="Agreed price" className="num">
                             {entry.unitPricePaisa !== null
                               ? formatPaisaAsDisplayPkr(entry.unitPricePaisa)
-                              : "No active price"}
+                              : selectedSupplier ? "No active price" : "—"}
                           </td>
                           <td data-label="Line total" className="num">
                             {entry.lineTotalPaisa !== null
@@ -1153,7 +1159,7 @@ export function ReorderFormView({
                   <strong>
                     {!lines.length ? "No lines yet" : estimatedTotalPaisa !== null
                       ? formatPaisaAsDisplayPkr(estimatedTotalPaisa)
-                      : "Pending valid supplier prices"}
+                      : selectedSupplier ? "Pending valid supplier prices" : "Select a supplier"}
                   </strong>
                 </div>
                 {requiresManagerEstimate && (

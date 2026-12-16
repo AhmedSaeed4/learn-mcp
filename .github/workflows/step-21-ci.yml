@@ -73,9 +73,11 @@ jobs:
       - name: Verify README checksum unchanged
         run: |
           ACTUAL=$(sed 's/\r$//' README.md | sha256sum | awk '{print toupper($1)}')
-          EXPECTED="3923948FFD0962AC899AC2488A9BD4E07558D1D0F2EF81465CD8E65E4D55CA25"
-          if [ "$ACTUAL" != "$EXPECTED" ]; then
-            echo "Step 21 README.md checksum mismatch: $ACTUAL != $EXPECTED"
+          # Pinned bootcamp README blobs before and after the semester update.
+          ORIGINAL="3923948FFD0962AC899AC2488A9BD4E07558D1D0F2EF81465CD8E65E4D55CA25"  # 4b23cfef
+          SEMESTER="D011379A57DD79FFF6349000B187BD6CC70E77E3F70D57A5151FA28965881BC7"  # 440cb468
+          if [[ "$ACTUAL" != "$ORIGINAL" && "$ACTUAL" != "$SEMESTER" ]]; then
+            echo "Unrecognized Step 21 README.md checksum: $ACTUAL"
             exit 1
           fi
       - name: Architecture boundaries (A1-A5)

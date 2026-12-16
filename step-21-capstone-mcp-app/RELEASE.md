@@ -4,9 +4,9 @@ Use this checklist when promoting **Stockroom Inventory** through CI, staging, m
 
 ## 1. Planned environments and local binding declarations
 
-| Environment | Worker Name | Planned MCP Endpoint | D1 Auth DB | Shared Hyperdrive | Queues (Main + DLQ) | Workflow | Neon Branch (`stockroom-part-4`) |
+| Environment | Worker Name | MCP Endpoint | D1 Auth DB | Shared Hyperdrive | Queues (Main + DLQ) | Workflow | Neon Branch (`stockroom-part-4`) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Staging | `learn-mcp-step-21-staging` | `https://learn-mcp-step-21-staging.foodninja2069.workers.dev/mcp` (planned) | `555d00e8-284a-44b4-b31c-efce4db8326c` | `dc1cfc4541974b2eaf1d73dbc66135db` | `learn-mcp-step-21-staging-csv-imports` / `-dlq` | `learn-mcp-step-21-staging-lifecycle` | `br-divine-dream-av27m9wo` (`ep-rapid-lab-avry6l1h.c-11.us-east-1.aws.neon.tech`) |
+| Staging | `learn-mcp-step-21-staging` | `https://learn-mcp-step-21-staging.foodninja2069.workers.dev/mcp` (verified on 1cc7efc) | `555d00e8-284a-44b4-b31c-efce4db8326c` | `dc1cfc4541974b2eaf1d73dbc66135db` | `learn-mcp-step-21-staging-csv-imports` / `-dlq` | `learn-mcp-step-21-staging-lifecycle` | `br-divine-dream-av27m9wo` (`ep-rapid-lab-avry6l1h.c-11.us-east-1.aws.neon.tech`) |
 | Production | `learn-mcp-step-21` | `https://learn-mcp-step-21.foodninja2069.workers.dev/mcp` (planned) | `d09385bd-4afc-4174-b753-28c1b106ce92` | `cb254bcd05704ea89fa95451d3f2dcb3` | `learn-mcp-step-21-csv-imports` / `-dlq` | `learn-mcp-step-21-lifecycle` | `br-delicate-dawn-avtrpoo5` (`ep-lucky-smoke-avhchyeg.c-11.us-east-1.aws.neon.tech`) |
 | Test (CI) | `learn-mcp-step-21-test` | Local Miniflare only | Local Vitest D1 | Synthetic local test driver | Local runtime batch test | Local workflow logic | `br-floral-pond-avbnqimo` (`ep-old-river-avfyofuk.c-11.us-east-1.aws.neon.tech`) |
 | Development | `learn-mcp-step-21-dev` | `http://localhost:8787/mcp` | Local dev D1 | Local `.dev.vars` override | Local dev bindings | Local dev bindings | `br-small-silence-av9zzgej` (`ep-dry-voice-aviqzedh.c-11.us-east-1.aws.neon.tech`) |
@@ -40,6 +40,8 @@ PRs run offline checks only. On main, the integration job uses the allowlisted t
 3. Rehearse delayed approval, wrong company, empty assignment and wrong role. During rollback pause writes and consumers. Test schema compatibility, reconcile pending batches, ledger totals, receipt versions and deterministic Workflow IDs. Prefer a forward fix over reverting to code that bypasses voucher review. These rehearsals are pending.
 
 ### Account 4 staging only, before first normal release
+
+Staging was already provisioned for [run 49795676298](https://github.com/AhmedSaeed4/learn-mcp/actions/runs/49795676298). Skip first provisioning for normal updates to this Worker.
 
 Use a trusted single-user workstation, Node 24 and the reviewed lockfile installation of cf 1.0. Run from this step. Hold an exclusive change window across the account, checkout and staging environment. Pause competing builds, deployments, secret changes, remote development sessions and route changes. The CLI upload is not an atomic create-if-absent operation. Stop if you cannot exclude other writers, service bindings from untrusted Workers, email routes, tunnels or other inbound paths. Keep GitHub smoke secrets unset until the private checks pass.
 

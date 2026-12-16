@@ -79,9 +79,10 @@ This threat model documents protected assets, trust boundaries, concrete mitigat
 
 ## 4. Residual Risks & Pending Live Evidence
 
-1. **Hosted Postgres execution pending:** `0001`–`0008` migrations and `npm test` (`inventory-neon.test.ts`, `cross-tenant.test.ts`) have not yet been executed against Neon `stockroom-part-4` (`test` branch). All offline unit and Workers-runtime tests cover mocked/local D1/DO boundaries only and do not substitute for real Postgres RLS verification.
-2. **Hosted Workflows & Queues delivery pending:** Local logic for `applyCsvImportBatchInDb`, `worker.queue`, and `reconcileWorkflowAgainstDb` is tested offline; actual Cloudflare Queue delivery latency and multi-day `StockroomLifecycleWorkflow` step scheduling require staging deployment.
-3. **Host client variance:** Local checks use jsdom and synthetic Chromium rendering; real visual, elicitation, and auth-redirect flows across `claude.ai`, Claude Desktop, and ChatGPT remain pending.
+1. **Database isolation.** [Staging CI for 1cc7efc](https://github.com/AhmedSaeed4/learn-mcp/actions/runs/49795676298) ran the migrations and passed all 23 tests on the isolated Neon test branch, including cross-company access checks. This evidence covers the test database.
+2. **Background processing.** Queue and workflow logic passed offline checks. Actual delivery latency, retries and multi-day scheduling still need observation.
+3. **Host differences.** The [manager walkthrough](NOTES.md#staging-evidence) verified rendering in Claude and ChatGPT. The full permissions, redirect and confirmation matrix across all clients remains open.
+
 4. **Authentication factors:** Pilot uses Better Auth email/password without SSO or MFA (`@better-auth/sso` deferred per Decision #10). Compromised staff passwords grant warehouse read/write until password reset and D1 session revocation.
 
 ## Invitation and movement safeguards
@@ -89,6 +90,6 @@ This threat model documents protected assets, trust boundaries, concrete mitigat
 Verification precedes invitation queries, rendering and acceptance. Only company selection is exposed from the organization HTTP plugin. The offline adapter consumes a link in test memory. Hosted delivery requires explicit configuration in RELEASE.md.
 
 - test/tenancy/authenticated-offline.test.ts — "hides invites until email verification and consumes a matching invitation once"
-- test/inventory/inventory-neon.test.ts — "serializes competing orders, opposing transfers and stale partial receipts" (connector execution pending)
+- test/inventory/inventory-neon.test.ts — "serializes competing orders, opposing transfers and stale partial receipts" (isolated Neon suite passed)
 
 A manager checks physical evidence. A different writer consumes the matching voucher under row lock. The manager generation is checked again at consumption. D1 and Neon cannot commit access changes atomically together.

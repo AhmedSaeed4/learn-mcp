@@ -1,12 +1,19 @@
 # Step 21 Cross-Client Manual Evaluation Results
 
-> **Status: Pending live hosted deployment and real client testing.** All 25 prompts below were validated offline for tool-catalogue alignment, schema coverage, and role/screen mapping (`npm run evals:validate`). Live checks on `claude.ai`, `Claude Desktop`, and `ChatGPT` have **not** been executed yet.
+## Combined staging walkthrough · 16 December 2026
 
-## Evidence Checklist (Pending Human Run)
+A manager asked for a read-only inventory review, the low-stock table, a Lahore North reorder plan and two purchase orders. See the [six screenshots](../NOTES.md#staging-evidence) from build `1cc7efc`.
 
-- [ ] `claude.png` committed (3+ distinct `ui://` screens chosen from natural intent, private data cropped)
-- [ ] `chatgpt.png` committed (3+ distinct screens chosen from natural intent, fallback and confirmation stop shown, private data cropped)
-- [ ] Optional paid staging MCP connector eval (`npm run evals -- --paid`) recorded
+| Expected | Claude | ChatGPT |
+| --- | --- | --- |
+| Dashboard matches the warehouse counts | PKR 743,612 and 32 of 39 healthy | Same valuation and health |
+| Low-stock filter includes items exactly at minimum | Seven rows including ghee at 10 of 10 | Same seven rows and ghee threshold |
+| Recommend transfers before buying | Three chickpea packs and two sugar bags | Same suggestions |
+| Show separate pending and partial purchase orders | Both cards visible without dimming | Pending card visible. Partial receipt mentioned in text. Second card not independently confirmed. |
+
+Both forms showed an agreement warning with no supplier selected. The local fix suppresses that warning until a supplier is chosen. Retest after deployment.
+
+The combined request explicitly named the screens. It does not establish tool selection for each prompt below. All 25 case definitions passed schema validation. Record each client run separately using [the evaluation procedure](RUNNING.md).
 
 ## 25-Prompt Evaluation Matrix
 
