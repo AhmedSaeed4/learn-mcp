@@ -7,6 +7,7 @@ import { PoCardView } from "./view";
 
 export function PoCardApp() {
   const widget = useMcpWidget<PurchaseOrderDetailPayload>({
+    recordScope: po=>JSON.stringify([po.organizationId,po.poId,po.warehouseCode,po.priceVisibility]),
     widgetId: "po-card",
     appName: "StockroomPoCard",
   });

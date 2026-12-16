@@ -435,12 +435,8 @@ export type CorrectionApprovalPolicyResult =
 export function evaluateCorrectionApprovalPolicy(
   input: CorrectionApprovalPolicyInput,
 ): CorrectionApprovalPolicyResult {
-  const maxUnits = input.maxUnits ?? SUPERVISOR_MAX_CORRECTION_UNITS;
-  const maxValuePkr = input.maxValuePkr ?? SUPERVISOR_MAX_CORRECTION_VALUE_PKR;
-  const currentEstimatedValuePaisa =
-    input.currentUnitPricePaisa !== null
-      ? (input.absUnitsMillis * input.currentUnitPricePaisa + 500n) / 1000n
-      : null;
+  const limit = supervisorCorrectionLimit(input);
+  const {currentEstimatedValuePaisa} = limit;
 
   if (input.absUnitsMillis <= 0n) {
     return {
@@ -474,6 +470,16 @@ export function evaluateCorrectionApprovalPolicy(
       reason: "Staff cannot approve stock corrections.",
     };
   }
+  return limit;
+}
+
+export function supervisorCorrectionLimit(
+  input: Pick<CorrectionApprovalPolicyInput,"absUnitsMillis"|"currentUnitPricePaisa"|"originallyRequiresManager"|"maxUnits"|"maxValuePkr">,
+): CorrectionApprovalPolicyResult {
+  const currentEstimatedValuePaisa = input.currentUnitPricePaisa === null ? null :
+    (input.absUnitsMillis * input.currentUnitPricePaisa + 500n) / 1000n;
+  const maxUnits = input.maxUnits ?? SUPERVISOR_MAX_CORRECTION_UNITS;
+  const maxValuePkr = input.maxValuePkr ?? SUPERVISOR_MAX_CORRECTION_VALUE_PKR;
   if (input.originallyRequiresManager) {
     return {
       allowed: false,

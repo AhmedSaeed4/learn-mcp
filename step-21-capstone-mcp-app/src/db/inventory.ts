@@ -2,7 +2,7 @@ import type { PgClientLike } from "./client";
 import { ToolInputError } from "./queries";
 import {
   canApprovePurchaseOrder,
-  evaluateCorrectionApprovalPolicy,
+  evaluateCorrectionApprovalPolicy, supervisorCorrectionLimit,
   type InventoryRole,
 } from "../access/rules";
 import {
@@ -3260,8 +3260,13 @@ export async function getDashboardSummaryFromDb(
   orgId: string,
   accessibleWarehouseIds: string[],
   nowMs = Date.now(),
+  sourceGrants = accessibleWarehouseIds,
+  viewerId?: string,
+  page = 1,
 ): Promise<{
+  historyCounts:{pending:number;history:number;discrepancies:number};
   timezone: string;
+  stockLineCount: number;
   zeroStockCount: number;
   lowStockCount: number;
   totalValuationPaisa: bigint;
@@ -3280,6 +3285,8 @@ export async function getDashboardSummaryFromDb(
     isAtMinimum: boolean;
   }>;
   inTransitTransfers: Array<{
+    sourceWarehouseCode: string|null;
+    sku:string; unitCode:string; dispatchedQty:number; outstandingQty:number;
     transferId: string;
     transferNumber: string;
     destWarehouseCode: string;
@@ -3333,6 +3340,7 @@ export async function getDashboardSummaryFromDb(
     receivedAt: string;
   }>;
   pendingCorrections: Array<{
+    unitCode:string; ownRequest:boolean;
     correctionId: string;
     warehouseCode: string;
     sku: string;
@@ -3343,6 +3351,7 @@ export async function getDashboardSummaryFromDb(
     requestedAt: string;
   }>;
   recentCorrections: Array<{
+    unitCode:string;
     correctionId: string;
     warehouseCode: string;
     sku: string;
@@ -3364,6 +3373,8 @@ export async function getDashboardSummaryFromDb(
   if (accessibleWarehouseIds.length === 0) {
     return {
       timezone: settings.timezone,
+      historyCounts:{pending:0,history:0,discrepancies:0},
+      stockLineCount: 0,
       zeroStockCount: 0,
       lowStockCount: 0,
       totalValuationPaisa: 0n,
@@ -3445,23 +3456,36 @@ export async function getDashboardSummaryFromDb(
   const trRes = await tx.query<{
     transfer_id: string;
     transfer_number: string;
+    source_code:string|null; sku:string; unit_code:string; decimal_places:number;
+    dispatched:string; outstanding:string;
     dest_code: string;
     status: string;
     expected_arrival_at: string;
   }>(
     `SELECT t.transfer_id, t.transfer_number, w.code AS dest_code,
-            t.status, t.expected_arrival_at::text
+            t.status, t.expected_arrival_at::text, src.code AS source_code,
+            p.sku, p.unit_code, u.decimal_places, l.qty_dispatched::text AS dispatched,
+            (l.qty_dispatched-l.qty_usable_received-l.qty_damaged-l.qty_shortage)::text AS outstanding
      FROM public.transfers t
+     JOIN public.transfer_lines l ON l.org_id=t.org_id AND l.transfer_id=t.transfer_id
+     JOIN public.products p ON p.org_id=l.org_id AND p.product_id=l.product_id
+     JOIN public.units u ON u.org_id=p.org_id AND u.unit_code=p.unit_code
+     LEFT JOIN public.warehouses src ON src.org_id=t.org_id AND src.warehouse_id=t.source_warehouse_id
+       AND src.warehouse_id=ANY($3::text[])
      INNER JOIN public.warehouses w
        ON w.org_id = t.org_id AND w.warehouse_id = t.dest_warehouse_id
      WHERE t.org_id = $1
        AND t.dest_warehouse_id = ANY($2::text[])
        AND t.status IN ('in_transit', 'partially_received')
-     ORDER BY t.expected_arrival_at ASC`,
-    [orgId, accessibleWarehouseIds],
+     ORDER BY t.expected_arrival_at, t.transfer_id, l.line_no`,
+    [orgId, accessibleWarehouseIds, sourceGrants],
   );
 
   const inTransitTransfers = trRes.rows.map((row) => ({
+    sourceWarehouseCode: row.source_code,
+    sku: row.sku, unitCode: row.unit_code,
+    dispatchedQty: formatUnitQuantity(dbQtyMillis(row.dispatched), Number(row.decimal_places)),
+    outstandingQty: formatUnitQuantity(dbQtyMillis(row.outstanding), Number(row.decimal_places)),
     transferId: row.transfer_id,
     transferNumber: row.transfer_number,
     destWarehouseCode: row.dest_code,
@@ -3497,7 +3521,7 @@ export async function getDashboardSummaryFromDb(
      WHERE po.org_id = $1
        AND po.warehouse_id = ANY($2::text[])
        AND po.status IN ('pending_approval', 'approved', 'partially_received')
-     ORDER BY po.due_date ASC, po.created_at DESC`,
+     ORDER BY po.due_date ASC, po.created_at DESC, po.po_id`,
     [orgId, accessibleWarehouseIds],
   );
 
@@ -3534,7 +3558,9 @@ export async function getDashboardSummaryFromDb(
     .filter((po) => po.isOverdue)
     .map(({ isOverdue: _ignored, ...rest }) => rest);
 
+  const start=(page-1)*10;
   const discRes = await tx.query<{
+    rn:string; total:string;
     receipt_id: string;
     source_kind: string;
     target_number: string;
@@ -3547,7 +3573,9 @@ export async function getDashboardSummaryFromDb(
     damage_or_shortage_note: string | null;
     received_at: string;
   }>(
-    `SELECT r.receipt_id,
+    `WITH ranked AS (
+     SELECT row_number() OVER(ORDER BY r.received_at DESC,r.receipt_id,rl.line_no) AS rn,
+            count(*) OVER() AS total, r.receipt_id,
             r.source_kind,
             COALESCE(t.transfer_number, po.po_number, r.receipt_id) AS target_number,
             w.code AS warehouse_code,
@@ -3556,7 +3584,8 @@ export async function getDashboardSummaryFromDb(
             u.decimal_places,
             rl.damaged_qty::text,
             rl.shortage_qty::text,
-            rl.damage_or_shortage_note,
+            CASE WHEN t.transfer_id IS NULL OR t.source_warehouse_id=ANY($4::text[])
+                 THEN rl.damage_or_shortage_note END AS damage_or_shortage_note,
             r.received_at::text
      FROM public.inventory_receipt_lines rl
      INNER JOIN public.inventory_receipts r
@@ -3574,12 +3603,11 @@ export async function getDashboardSummaryFromDb(
      WHERE r.org_id = $1
        AND r.warehouse_id = ANY($2::text[])
        AND (rl.damaged_qty > 0 OR rl.shortage_qty > 0)
-     ORDER BY r.received_at DESC
-     LIMIT 15`,
-    [orgId, accessibleWarehouseIds],
+     ) SELECT * FROM ranked WHERE rn=1 OR rn BETWEEN $3::int+1 AND $3::int+10 ORDER BY rn`,
+    [orgId, accessibleWarehouseIds,start,sourceGrants],
   );
 
-  const recentDiscrepancies = discRes.rows.map((r) => ({
+  const recentDiscrepancies = discRes.rows.filter(r=>Number(r.rn)>start).map((r) => ({
     receiptId: r.receipt_id,
     targetType:
       r.source_kind === "transfer"
@@ -3602,6 +3630,8 @@ export async function getDashboardSummaryFromDb(
   }));
 
   const corrRes = await tx.query<{
+    rn:string; total:string;
+    unit_code:string; abs_units:string; current_price:string|null;
     correction_id: string;
     warehouse_code: string;
     sku: string;
@@ -3617,27 +3647,39 @@ export async function getDashboardSummaryFromDb(
     decided_by: string | null;
     decided_at: string | null;
   }>(
-    `SELECT c.correction_id, w.code AS warehouse_code, p.sku, u.decimal_places,
+    `WITH ranked AS (
+       SELECT c.*, row_number() OVER (PARTITION BY (status='pending_approval')
+         ORDER BY coalesce(decided_at,requested_at) DESC, correction_id) AS rn,
+         count(*) OVER (PARTITION BY (status='pending_approval')) AS total
+       FROM public.stock_correction_requests c
+       WHERE org_id=$1 AND warehouse_id=ANY($2::text[])
+     )
+     SELECT c.rn, c.total, c.correction_id, w.code AS warehouse_code, p.sku, u.decimal_places, p.unit_code,
+            c.abs_units::text, pref.agreed_unit_price_pkr AS current_price,
             c.correction_type, c.qty_delta::text, c.estimated_value_pkr::text,
             c.requires_manager, c.status, c.reason, c.requested_by, c.requested_at::text,
             c.decided_by, c.decided_at::text
-     FROM public.stock_correction_requests c
-     INNER JOIN public.warehouses w
-       ON w.org_id = c.org_id AND w.warehouse_id = c.warehouse_id
-     INNER JOIN public.products p
-       ON p.org_id = c.org_id AND p.product_id = c.product_id
-     INNER JOIN public.units u
-       ON u.org_id = p.org_id AND u.unit_code = p.unit_code
-     WHERE c.org_id = $1
-       AND c.warehouse_id = ANY($2::text[])
-     ORDER BY c.requested_at DESC
-     LIMIT 30`,
-    [orgId, accessibleWarehouseIds],
+     FROM ranked c
+     JOIN public.warehouses w ON w.org_id=c.org_id AND w.warehouse_id=c.warehouse_id
+     JOIN public.products p ON p.org_id=c.org_id AND p.product_id=c.product_id
+     JOIN public.units u ON u.org_id=p.org_id AND u.unit_code=p.unit_code
+     LEFT JOIN LATERAL (${preferredPriceSql("p")}) pref ON true
+     WHERE c.rn=1 OR c.rn BETWEEN $3::int+1 AND $3::int+10 ORDER BY c.rn`,
+    [orgId, accessibleWarehouseIds,start],
   );
 
-  const pendingCorrections = corrRes.rows
+  // Keep rank 1 for section counts even when another section has more pages.
+  const current=corrRes.rows.filter(r=>Number(r.rn)>start);
+  const pendingCorrections = current
     .filter((r) => r.status === "pending_approval")
-    .map((r) => ({
+    .map((r) => {
+      const policy = supervisorCorrectionLimit({
+        absUnitsMillis:dbQtyMillis(r.abs_units),
+        currentUnitPricePaisa:dbPaisa(r.current_price), originallyRequiresManager:r.requires_manager,
+        maxUnits:settings.supervisorMaxUnits, maxValuePkr:settings.supervisorMaxValuePkr,
+      });
+      return {
+      ownRequest:r.requested_by === viewerId, unitCode:r.unit_code,
       correctionId: r.correction_id,
       warehouseCode: r.warehouse_code,
       sku: r.sku,
@@ -3646,12 +3688,13 @@ export async function getDashboardSummaryFromDb(
         dbQtyMillis(r.qty_delta),
         Number(r.decimal_places),
       ),
-      estimatedValuePaisa: dbPaisa(r.estimated_value_pkr),
-      requiresManager: Boolean(r.requires_manager),
+      estimatedValuePaisa: policy.currentEstimatedValuePaisa,
+      requiresManager: !policy.allowed,
       requestedAt: r.requested_at,
-    }));
+    }; });
 
-  const recentCorrections = corrRes.rows.slice(0, 10).map((r) => ({
+  const recentCorrections = current.filter(r=>r.status!=="pending_approval").map((r) => ({
+    unitCode:r.unit_code,
     correctionId: r.correction_id,
     warehouseCode: r.warehouse_code,
     sku: r.sku,
@@ -3668,11 +3711,17 @@ export async function getDashboardSummaryFromDb(
 
   return {
     timezone: settings.timezone,
+    historyCounts:{
+      pending:Number(corrRes.rows.find(r=>r.status==="pending_approval")?.total??0),
+      history:Number(corrRes.rows.find(r=>r.status!=="pending_approval")?.total??0),
+      discrepancies:Number(discRes.rows[0]?.total??0),
+    },
+    stockLineCount: stockRows.length,
     zeroStockCount,
     lowStockCount,
     totalValuationPaisa,
     unpricedStockItemsCount,
-    inTransitTransfersCount: trRes.rows.length,
+    inTransitTransfersCount: new Set(trRes.rows.map(t=>t.transfer_id)).size,
     lowAndZeroStockItems,
     inTransitTransfers,
     overdueTransfers,

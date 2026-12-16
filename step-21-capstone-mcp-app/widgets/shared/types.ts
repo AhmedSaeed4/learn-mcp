@@ -172,6 +172,10 @@ export interface PurchaseOrderDetailPayload {
 }
 
 export interface InventoryDashboardPayload {
+  warehouseOptions?: {code:string;name:string}[];
+  selectedWarehouse?:string|null;
+  stockLineCount?:number; healthyCount?:number; detailText?:string;
+  page?:number; pages?:number; totals?:Record<string,number>; overdueRemindersCount?:number;
   organizationId: string;
   effectiveRole: InventoryRole;
   priceVisibility: PriceVisibility;
@@ -197,6 +201,7 @@ export interface InventoryDashboardPayload {
     isAtMinimum: boolean;
   }>;
   inTransitTransfers: Array<{
+    sku?:string;unitCode?:string;dispatchedQty?:number;outstandingQty?:number;sourceWarehouseCode?:string|null;arrivalLocal?:string;
     transferId: string;
     transferNumber: string;
     destWarehouseCode: string;
@@ -250,6 +255,7 @@ export interface InventoryDashboardPayload {
     receivedAt: string;
   }>;
   pendingCorrections: Array<{
+    unitCode?:string; ownRequest?:boolean;
     correctionId: string;
     warehouseCode: string;
     sku: string;
@@ -260,6 +266,7 @@ export interface InventoryDashboardPayload {
     requestedAt: string;
   }>;
   recentCorrections: Array<{
+    unitCode?:string;
     correctionId: string;
     warehouseCode: string;
     sku: string;

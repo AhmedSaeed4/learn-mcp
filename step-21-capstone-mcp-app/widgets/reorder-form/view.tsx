@@ -1,3 +1,4 @@
+import { Brand, Product } from "../shared/visuals";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createLatestRequest } from "../shared/latest-request";
 import { useModelContext } from "../shared/model-context";
@@ -767,6 +768,7 @@ export function ReorderFormView({
         </div>
       )}
 
+      <Brand role={activeData?.effectiveRole}/>
       <div className="widget-header">
         <div>
           <h1 className="widget-title">Draft purchase order</h1>
@@ -774,11 +776,7 @@ export function ReorderFormView({
             Review before confirming. A different person must approve.
           </p>
         </div>
-        {activeData && (
-          <span className="pill pill-neutral">
-            Role: {activeData.effectiveRole}
-          </span>
-        )}
+
       </div>
 
       {!activeData && !connectionError && !payloadError && (
@@ -1069,7 +1067,7 @@ export function ReorderFormView({
                             </option>
                           ))}
                         </select>
-                        {entry.product && <div className="draft-product"><strong>{entry.product.productName}</strong> · {entry.product.sku}</div>}
+                        {entry.product && <div className="draft-product product"><Product name={entry.product.productName}/><strong>{entry.product.productName}</strong> · {entry.product.sku}</div>}
                         {entry.line.sku && !catalogEntry(activeData,supplierCode,entry.line.sku) &&
                           <div role="status">No active agreement. Edit or remove this line before review.</div>}
                         {guidanceMatchesSelection && activeData.items.some(item =>
@@ -1153,7 +1151,7 @@ export function ReorderFormView({
                 <div>
                   <span className="muted">Order total: </span>
                   <strong>
-                    {estimatedTotalPaisa !== null
+                    {!lines.length ? "No lines yet" : estimatedTotalPaisa !== null
                       ? formatPaisaAsDisplayPkr(estimatedTotalPaisa)
                       : "Pending valid supplier prices"}
                   </strong>

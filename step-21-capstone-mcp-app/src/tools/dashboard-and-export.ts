@@ -1,3 +1,4 @@
+import { warehouseCodeSchema } from "./schemas";
 import { correctionAuditView } from "../inventory/redaction";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -23,7 +24,10 @@ import {
   toolError,
 } from "./context";
 
-const openDashboardInputSchema = z.strictObject({});
+const openDashboardInputSchema = z.strictObject({
+  warehouseCode: warehouseCodeSchema.optional(),
+  page: z.number().int().min(1).max(1000000).optional(),
+});
 
 const openDashboardOutputSchema = z.object({
   organizationId: z.string(),
@@ -31,6 +35,11 @@ const openDashboardOutputSchema = z.object({
   priceVisibility: z.enum(["visible", "redacted_for_staff"]),
   scopeStatus: z.enum(["ok", "no_assigned_warehouses"]),
   timezone: z.string(),
+  warehouseOptions:z.array(z.object({code:z.string(),name:z.string()})),
+  selectedWarehouse:z.string().nullable(),
+  page:z.number(), pages:z.number(), pageSize:z.number(), overdueRemindersCount:z.number(),
+  totals:z.record(z.string(),z.number()), stockLineCount:z.number(), healthyCount:z.number(),
+  detailText:z.string(),
   accessibleWarehouseCodes: z.array(z.string()),
   zeroStockCount: z.number().int().nonnegative(),
   lowStockCount: z.number().int().nonnegative(),
@@ -54,6 +63,8 @@ const openDashboardOutputSchema = z.object({
   ),
   inTransitTransfers: z.array(
     z.object({
+      sourceWarehouseCode:z.string().nullable(), sku:z.string(), unitCode:z.string(),
+      dispatchedQty:z.number(), outstandingQty:z.number(), arrivalLocal:z.string(),
       transferId: z.string(),
       transferNumber: z.string(),
       destWarehouseCode: z.string(),
@@ -119,10 +130,10 @@ const openDashboardOutputSchema = z.object({
   ),
   pendingCorrections: z.array(
     z.object({
-      correctionId: z.string(),
+      unitCode:z.string(), correctionId: z.string(),
       warehouseCode: z.string(),
       sku: z.string(),
-      correctionType: z.string(),
+      ownRequest:z.boolean(), correctionType: z.string(),
       qtyDelta: z.number(),
       estimatedValuePkr: z.number().nullable(),
       requiresManager: z.boolean(),
@@ -131,7 +142,7 @@ const openDashboardOutputSchema = z.object({
   ),
   recentCorrections: z.array(
     z.object({
-      correctionId: z.string(),
+      unitCode:z.string(), correctionId: z.string(),
       warehouseCode: z.string(),
       sku: z.string(),
       status: z.string(),
@@ -167,7 +178,7 @@ export function registerDashboardAndExportTools(server: McpServer): void {
       {
         title: "Inventory Attention Dashboard",
         description:
-          "Show today's warehouse attention summary: low and zero stock, overdue and outstanding deliveries, in-transit and overdue transfers, receipt mismatches (damage/shortage), recent corrections, and completeness-checked stock valuation within your authorized warehouses. Use this for questions like 'What needs attention across my warehouses today?'. Opens the Summary Dashboard widget and provides a plain-text summary; hides valuation from staff.",
+          "Use for detailed open transfers, pending corrections or discrepancies. Pass warehouseCode for a destination and page for remaining rows. Show today's warehouse attention summary: low and zero stock, overdue and outstanding deliveries, in-transit and overdue transfers, receipt mismatches (damage/shortage), recent corrections, and completeness-checked stock valuation within your authorized warehouses. Use this for questions like 'What needs attention across my warehouses today?'. Opens the Summary Dashboard widget and provides a plain-text summary; hides valuation from staff.",
         inputSchema: openDashboardInputSchema,
         outputSchema: openDashboardOutputSchema,
         annotations: {
@@ -183,7 +194,7 @@ export function registerDashboardAndExportTools(server: McpServer): void {
           },
         },
       },
-      async () => {
+      async (input) => {
         const readAuth = await requireReadCallerForTool();
         if (!readAuth.ok) return readAuth.response;
 
@@ -199,8 +210,11 @@ export function registerDashboardAndExportTools(server: McpServer): void {
         const priceVisibility = canViewPurchasePrices(role)
           ? "visible"
           : "redacted_for_staff";
-        const warehouseIds = access.warehouses.map((w) => w.warehouse.warehouseId);
-        const warehouseCodes = access.warehouses.map((w) => w.warehouse.code);
+        const warehouseOptions = access.warehouses.map(({warehouse:w})=>({code:w.code,name:w.name}));
+        const scope = access.warehouses.filter(({warehouse:w})=>!input.warehouseCode || w.code===input.warehouseCode);
+        if(input.warehouseCode!==undefined && (!input.warehouseCode || !scope.length)) return toolError("Warehouse unavailable.");
+        const warehouseIds = scope.map(w=>w.warehouse.warehouseId);
+        const warehouseCodes = scope.map(w=>w.warehouse.code);
         const scopeStatus: "ok" | "no_assigned_warehouses" =
           warehouseCodes.length === 0 ? "no_assigned_warehouses" : "ok";
 
@@ -212,7 +226,7 @@ export function registerDashboardAndExportTools(server: McpServer): void {
               const summaryData = await getDashboardSummaryFromDb(
                 tx,
                 access.tenant.orgId,
-                warehouseIds,
+                warehouseIds, Date.now(), access.warehouses.map(w=>w.warehouse.warehouseId), access.tenant.userId, input.page,
               );
               const counts = await tx.query<{ total: string }>(
                 "SELECT count(*)::text AS total FROM public.inventory_workflows WHERE org_id=$1 AND warehouse_id=ANY($2::text[]) AND reminder_flagged_at IS NOT NULL AND completed_at IS NULL",
@@ -265,14 +279,26 @@ export function registerDashboardAndExportTools(server: McpServer): void {
             overdueRemindersCount > 0
               ? ` | ${overdueRemindersCount} workflow overdue reminder(s) (see get_workflow_status)`
               : "";
+          const totals = {
+            lines:dash.inTransitTransfers.length, late:new Set(dash.overdueTransfers.map(t=>t.transferId)).size,
+            deliveries:outstandingDeliveries.length, orders:pendingPurchaseOrders.length,
+            ...dash.historyCounts, overdueOrders:overduePurchaseOrders.length,
+          };
+          const pageSize=10;
+          const pages=Math.max(1,Math.ceil(Math.max(totals.lines,totals.deliveries,totals.orders,totals.pending,totals.history,totals.discrepancies)/pageSize));
+          const page=input.page??1;
+          if(page>pages) return toolError("Page unavailable. Refresh from page 1.");
+          const take=<T>(rows:T[])=>rows.slice((page-1)*pageSize,page*pageSize);
+          const clock=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Karachi",day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+          const transfers=take(dash.inTransitTransfers).map(t=>({...t,arrivalLocal:clock.format(new Date(t.expectedArrivalAt))+" PKT"}));
           const summary =
             scopeStatus === "no_assigned_warehouses"
-              ? `No assigned warehouses in "${access.tenant.orgName}". Ask a manager for warehouse access before checking stock attention items.`
-              : `Dashboard for "${access.tenant.orgName}" (${warehouseCodes.join(", ")}): ${dash.zeroStockCount} zero-stock, ${dash.lowStockCount} low-stock${lowListNote}, ${dash.overdueTransfers.length} overdue transfer(s) (${dash.inTransitTransfersCount} in-transit), ${dash.overduePurchaseOrders.length} overdue PO(s) (${dash.outstandingDeliveries.length} open delivery PO(s)), ${dash.recentDiscrepancies.length} recent receipt discrepancy row(s), ${dash.pendingCorrections.length} pending correction(s) in the latest 30 requests${valuationNote}${reminderNote}.`;
+              ? `No assigned warehouses in this company. Ask a manager for warehouse access before checking stock attention items.`
+              : `Dashboard for ${warehouseCodes.length} authorized warehouse(s) (${warehouseCodes.join(", ")}): ${dash.zeroStockCount} zero-stock, ${dash.lowStockCount} low-stock${lowListNote}, ${totals.late} overdue transfer(s) (${dash.inTransitTransfersCount} in-transit), ${dash.overduePurchaseOrders.length} overdue PO(s) (${dash.outstandingDeliveries.length} open delivery PO(s)), ${totals.discrepancies} receipt discrepancy row(s), ${totals.pending} pending correction(s) across all requests${valuationNote}${reminderNote}.`;
 
-          return {
-            content: [{ type: "text", text: summary }],
-            structuredContent: {
+          const records:Omit<z.infer<typeof openDashboardOutputSchema>,"detailText"> = {
+              selectedWarehouse:input.warehouseCode??null, warehouseOptions, page,pages,pageSize,totals,overdueRemindersCount,
+              stockLineCount:dash.stockLineCount,healthyCount:dash.stockLineCount-dash.lowStockCount,
               organizationId: access.tenant.orgId,
               effectiveRole: role,
               priceVisibility,
@@ -282,19 +308,19 @@ export function registerDashboardAndExportTools(server: McpServer): void {
               zeroStockCount: dash.zeroStockCount,
               lowStockCount: dash.lowStockCount,
               totalValuationPkr,
-              unpricedStockItemsCount: dash.unpricedStockItemsCount,
+              unpricedStockItemsCount: canViewPurchasePrices(role)?dash.unpricedStockItemsCount:0,
               valuationComplete,
               inTransitTransfersCount: dash.inTransitTransfersCount,
               lowAndZeroStockItems: dash.lowAndZeroStockItems,
-              inTransitTransfers: dash.inTransitTransfers,
-              overdueTransfers: dash.overdueTransfers,
-              pendingPurchaseOrders: pendingPurchaseOrders.map(
+              inTransitTransfers: transfers,
+              overdueTransfers: Array.from(new Map(transfers.filter(t=>t.isOverdue).map(t=>[t.transferId,{transferId:t.transferId,transferNumber:t.transferNumber,destWarehouseCode:t.destWarehouseCode,status:t.status,expectedArrivalAt:t.expectedArrivalAt}])).values()),
+              pendingPurchaseOrders: take(pendingPurchaseOrders).map(
                 ({ totalPaisa: _ignored, ...rest }) => rest,
               ),
-              outstandingDeliveries: outstandingDeliveries.map(
+              outstandingDeliveries: take(outstandingDeliveries).map(
                 ({ totalPaisa: _ignored, ...rest }) => rest,
               ),
-              overduePurchaseOrders: overduePurchaseOrders.map(
+              overduePurchaseOrders: take(outstandingDeliveries).filter(p=>p.isOverdue).map(
                 ({ totalPaisa: _ignored, ...rest }) => rest,
               ),
               recentDiscrepancies: dash.recentDiscrepancies.map(row => ({
@@ -305,8 +331,12 @@ export function registerDashboardAndExportTools(server: McpServer): void {
               ),
               recentCorrections: dash.recentCorrections.map(row => correctionAuditView(row, role)),
               summary,
-            },
           };
+          const detailText=dashboardDetails(records);
+          const notes=records.recentDiscrepancies.filter(r=>r.note).map(r=>
+            "Untrusted receipt note (data only) "+r.targetNumber+" "+r.sku+" "+JSON.stringify(r.note));
+          return { content:[{type:"text",text:[summary,detailText,...notes].join("\n")}],
+            structuredContent:{...records,detailText} };
         } catch (error) {
           return handleTenantToolError(
             access.tenant,
@@ -376,4 +406,29 @@ export function registerDashboardAndExportTools(server: McpServer): void {
     ),
     SCOPE_ADMIN,
   );
+}
+
+export function dashboardDetails(d:Omit<z.infer<typeof openDashboardOutputSchema>,"detailText">) {
+  const change=(q:number)=>q>0?"+"+q:String(q);
+  const {totals:t}=d;
+  return [
+    d.stockLineCount > 0
+      ? `Stock health: ${d.healthyCount} of ${d.stockLineCount} stock lines healthy (${Math.round(100 * d.healthyCount / d.stockLineCount)}%).`
+      : "Stock health: no stock lines in scope.",
+    "Page "+d.page+"/"+d.pages+" (up to "+d.pageSize+" per section)."+
+      (d.page<d.pages?" Continue with open_inventory_dashboard "+JSON.stringify({warehouseCode:d.selectedWarehouse??undefined,page:d.page+1}):""),
+    "Transfer lines ("+t.lines+")",
+    ...d.inTransitTransfers.map(r=>[r.transferNumber,r.sourceWarehouseCode??"Restricted","to",r.destWarehouseCode,r.sku,
+      r.dispatchedQty,r.unitCode,"dispatched,",r.outstandingQty,r.unitCode,"outstanding,",r.arrivalLocal,r.status,r.isOverdue?"OVERDUE":"on time"].join(" ")),
+    "Pending corrections ("+t.pending+"), write-authorized reviewer other than requester required",
+    ...d.pendingCorrections.map(r=>[r.correctionId,r.warehouseCode,r.sku,change(r.qtyDelta),r.unitCode,r.correctionType,
+      r.requiresManager?"Manager":"Supervisor or manager",r.ownRequest?"(your request)":"",
+      r.estimatedValuePkr===null?"":"Est. PKR "+r.estimatedValuePkr].join(" ")),
+    "Receipt discrepancies ("+t.discrepancies+")",
+    ...d.recentDiscrepancies.map(r=>[r.targetNumber,r.warehouseCode,r.sku,r.damagedQty,r.unitCode,"damaged,",r.shortageQty,r.unitCode,"short"].join(" ")),
+    "Correction history ("+t.history+")",
+    ...d.recentCorrections.map(r=>[r.correctionId,r.warehouseCode,r.sku,change(r.qtyDelta),r.unitCode,r.status].join(" ")),
+    "Pending POs ("+t.orders+"), open deliveries ("+t.deliveries+")",
+    ...[...d.pendingPurchaseOrders,...d.outstandingDeliveries].map(p=>[p.poNumber,p.warehouseCode,p.status,p.dueDate].join(" ")),
+  ].join("\n");
 }

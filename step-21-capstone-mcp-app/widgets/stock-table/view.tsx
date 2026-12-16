@@ -1,3 +1,4 @@
+import { Brand, Product } from "../shared/visuals";
 import { useEffect, useRef, useState } from "react";
 import { formatPkr } from "../shared/kpi-card";
 import { createLatestRequest } from "../shared/latest-request";
@@ -158,6 +159,7 @@ export function StockTableView({
       style={getSafeAreaStyle(hostContext)}
       aria-label="Stockroom Warehouse Stock Table"
     >
+      <Brand />
       <header className="widget-header">
         <div>
           <h2 className="widget-title">Warehouse stock</h2>
@@ -363,7 +365,7 @@ export function StockTableView({
                   return (
                     <tr key={`${item.warehouseId}:${item.sku}`}>
                       <td data-label="Product">
-                        <strong>{item.productName}</strong>
+                        <div className="product"><Product name={item.productName}/><strong>{item.productName}</strong></div>
                         <div className="muted">{item.sku} · {item.categoryCode}</div>
                         <div className="muted">{item.warehouseName} · {item.warehouseCode}</div>
                       </td>

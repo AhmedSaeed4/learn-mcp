@@ -58,7 +58,10 @@ const WIDGET_RESOURCES: readonly WidgetResourceDef[] = [
 
 /** Registers all self-contained `ui://` MCP App bundles with strict empty CSP allowlists. */
 export function registerWidgetResources(server: McpServer): void {
-  for (const widget of WIDGET_RESOURCES) {
+  // Existing conversations can still read v1 addresses. Only v2 is linked from tools.
+  for (const widget of WIDGET_RESOURCES.flatMap(w=>[w,{
+    ...w, name:w.name+"-legacy", uri:w.uri.replace("/v2/","/"),
+  }])) {
     registerAppResource(
       server,
       widget.name,

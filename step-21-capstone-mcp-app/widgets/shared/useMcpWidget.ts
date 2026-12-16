@@ -57,6 +57,7 @@ export function parseToolResultPayload<T>(
 
 export interface UseMcpWidgetOptions<TPayload = unknown> {
   widgetId: string;
+  recordScope?: (payload:TPayload)=>string;
   appName: string;
   appVersion?: string;
   /**
@@ -92,7 +93,7 @@ export interface McpWidgetState<TPayload> {
  * `safeAreaInsets`, tool lifecycle events, and `BroadcastChannel` supersession.
  */
 export function useMcpWidget<TPayload>({
-  widgetId,
+  widgetId, recordScope,
   appName,
   appVersion = "0.1.0",
   parseResult,
@@ -174,22 +175,26 @@ export function useMcpWidget<TPayload>({
     document.documentElement.classList.toggle("dark", theme === "dark");
   }, [theme]);
 
+  const recordKey = recordScope ? (payload ? recordScope(payload) : null) : "";
   useEffect(() => {
-    if (typeof BroadcastChannel === "undefined") {
-      return;
-    }
-    const channel = new BroadcastChannel(`stockroom-widget-${widgetId}`);
-    const mySeq = seqRef.current;
-    channel.onmessage = (event: MessageEvent<{ seq?: number }>) => {
-      if (typeof event.data?.seq === "number" && event.data.seq > mySeq) {
-        setSuperseded(true);
-      }
-    };
-    channel.postMessage({ seq: mySeq });
-    return () => {
-      channel.close();
-    };
-  }, [widgetId]);
+    if (typeof BroadcastChannel === "undefined" || recordKey === null) return;
+    let closed=false;
+    let channel:BroadcastChannel|undefined;
+    if(recordKey) setSuperseded(false);
+    void (async()=>{
+      const suffix=recordKey ? await privateChannelSuffix(recordKey) : "";
+      if(closed) return;
+      channel=new BroadcastChannel("stockroom-widget-"+widgetId+suffix);
+      const seq=seqRef.current;
+      channel.onmessage=({data})=>{
+        if(typeof data?.seq!=="number" || closed) return;
+        if(data.seq>seq) setSuperseded(true);
+        else if(recordKey && data.seq<seq) channel?.postMessage({seq});
+      };
+      channel.postMessage({seq});
+    })();
+    return ()=>{closed=true; channel?.close()};
+  },[widgetId,recordKey]);
 
   const callTool = useCallback(
     async <TResult,>(
@@ -252,4 +257,9 @@ export function getSafeAreaStyle(
     paddingBottom: `max(14px, ${insets.bottom ?? 0}px)`,
     paddingLeft: `max(14px, ${insets.left ?? 0}px)`,
   };
+}
+
+export async function privateChannelSuffix(key:string){
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(key));
+  return "-"+Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,"0")).join("");
 }

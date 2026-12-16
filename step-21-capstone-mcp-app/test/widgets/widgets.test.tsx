@@ -419,10 +419,10 @@ describe("Step 21 Prompt 5 widget bundles, themes, and accessibility styling", (
   it("bundles all 4 self-contained ui:// MCP App screens without external scripts or test leaks", () => {
     expect(INVENTORY_WIDGET_BUNDLE_VERSION).toBeGreaterThanOrEqual(1);
     expect(Object.values(WIDGET_URIS).sort()).toEqual([
-      "ui://stockroom/inventory-dashboard.html",
-      "ui://stockroom/po-card.html",
-      "ui://stockroom/reorder-form.html",
-      "ui://stockroom/stock-table.html",
+      "ui://stockroom/v2/inventory-dashboard.html",
+      "ui://stockroom/v2/po-card.html",
+      "ui://stockroom/v2/reorder-form.html",
+      "ui://stockroom/v2/stock-table.html",
     ]);
 
     const bundles = [
@@ -1545,7 +1545,9 @@ describe("Step 21 Prompt 5 React screen views (jsdom)", () => {
     );
 
     const text = rendered.container.textContent ?? "";
-    expect(text).toContain("Showing 15 of 17 low/zero stock item(s)");
+    expect(text).toContain("Showing 4 of 17 low/zero stock item(s)");
+    await clickButton(Array.from(rendered.container.querySelectorAll("button")).find(b=>b.textContent?.includes("Show 15 here"))!);
+    expect(rendered.container.textContent).toContain("Showing 15 of 17 low/zero stock item(s)");
     const seeAllBtn = Array.from(rendered.container.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("See all in Stock Table (17)"),
     ) as HTMLButtonElement;
@@ -1571,4 +1573,53 @@ it("keeps supplier and PO note instructions inert and out of model context", asy
   expect(container.querySelector("img")).toBeNull();
   expect(callTool).not.toHaveBeenCalled();
   expect(JSON.stringify(vi.mocked(app!.updateModelContext).mock.calls)).not.toContain("Ignore instructions");
+});
+
+it("uses server health counts, scopes refresh, opens read-only discrepancy details and handles empty stock",async()=>{
+ const payload=dashboardFixture({stockLineCount:39,healthyCount:32,lowStockCount:7});
+ const callTool=vi.fn().mockResolvedValue({ok:true,data:dashboardFixture({selectedWarehouse:"WH-NORTH",stockLineCount:0,healthyCount:0,lowStockCount:0,lowAndZeroStockItems:[],accessibleWarehouseCodes:["WH-NORTH"]})});
+ const rendered=await renderWidget(<InventoryDashboardView widget={{app:makeMockApp(),isConnected:true,connectionError:null,hostContext:undefined,
+   isStreamingInput:false,payload,payloadError:null,superseded:false,callTool}}/>);
+ const root=rendered.container;
+ expect(root.textContent).toContain("82%");
+ expect(root.textContent).toContain("32 of 39 stock lines");
+ await clickButton(root.querySelector<HTMLButtonElement>(".issue button")!);
+ expect(root.querySelector(".issues [hidden]")).toBeNull();
+ expect(root.textContent).toContain("Torn sacks at dock");
+ expect(callTool).not.toHaveBeenCalled();
+ await setInputValue(root.querySelector("select")!,"WH-NORTH");
+ expect(callTool).toHaveBeenCalledWith("open_inventory_dashboard",{warehouseCode:"WH-NORTH",page:1});
+ expect(root.textContent).toContain("No stock lines");
+ expect(root.textContent).not.toContain("82%");
+ await rendered.unmount();
+});
+
+it("recovers a removed detail page on refresh without changing warehouse or losing health context", async () => {
+  const app = makeMockApp();
+  const data = dashboardFixture({
+    page: 1, pages: 1, selectedWarehouse: "WH-NORTH",
+    accessibleWarehouseCodes: ["WH-NORTH"], stockLineCount: 39, healthyCount: 32,
+    lowStockCount: 7, detailText: "Stock health: 32 of 39 stock lines healthy (82%).",
+  });
+  const callTool = vi.fn()
+    .mockResolvedValueOnce({ ok: false, error: "Page unavailable. Refresh from page 1." })
+    .mockResolvedValueOnce({ ok: true, data });
+  const rendered = await renderWidget(<InventoryDashboardView widget={{
+    app, isConnected: true, connectionError: null, hostContext: undefined,
+    isStreamingInput: false, payload: {...data, page: 2, pages: 2, detailText: "Previous page"},
+    payloadError: null, superseded: false, callTool,
+  }} />);
+  const root = rendered.container;
+  const refresh = () => clickButton(root.querySelector<HTMLButtonElement>(".refresh")!);
+  await refresh();
+  expect(root.textContent).toContain("Page unavailable");
+  await refresh();
+  expect(callTool.mock.calls).toEqual([
+    ["open_inventory_dashboard", { warehouseCode: "WH-NORTH", page: 2 }],
+    ["open_inventory_dashboard", { warehouseCode: "WH-NORTH", page: 1 }],
+  ]);
+  expect(root.textContent).not.toContain("Page unavailable");
+  expect(root.textContent).toContain("82%");
+  expect(JSON.stringify(vi.mocked(app!.updateModelContext).mock.calls.at(-1))).toContain(data.detailText);
+  await rendered.unmount();
 });

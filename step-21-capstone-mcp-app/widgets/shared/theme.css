@@ -366,3 +366,106 @@ progress { display: block; width: 100%; max-width: 165px; height: 7px; margin-to
   table.draft td[data-label="Quantity"] { width: auto; }
   .draft td::before { margin-bottom: 4px; }
 }
+
+/* Inventory surfaces inherit the host font and switch with the MCP theme. */
+.widget-shell {
+  --bg-surface:#f7f8f6; --bg-muted:#fff; --bg-subtle:#e8ece8;
+  --ink:#202622; --ink-muted:#505b54; --line:#c3cbc5; --line-subtle:#d7ded9;
+  --sage:#306348; --track:#d7e0da; --on-sage:#fff;
+  --accent-ink:var(--sage); --accent:#e7eee9; --ring:var(--sage);
+  --radius-sm:10px; --radius-md:16px;
+  font-size:14px; gap:16px; padding:clamp(12px,2.25vw,20px);
+}
+:is(.dark,[data-theme="dark"]) .widget-shell {
+  --bg-surface:#202221; --bg-muted:#292c2a; --bg-subtle:#343735; --ink:#f6f7f5; --ink-muted:#c3ccc6;
+  --line:#626862; --line-subtle:#434845; --track:#535854; --sage:#a8cdb5; --on-sage:#17281e;
+  --accent:#303a34; --danger-bg:#623e36; --danger-ink:#ffdfd7; --warning-bg:#534426; --warning-ink:#ffe2a1;
+}
+.widget-shell :focus-visible {outline:3px solid var(--sage);outline-offset:2px}
+.widget-shell :is(button,select,input) {font-family:inherit; min-height:36px}
+.widget-shell :is(select,input) {border-color:var(--line);background-color:var(--bg-muted)}
+.widget-shell .btn-primary,.widget-shell .btn-primary:hover:not(:disabled) {background:var(--sage);color:var(--on-sage)}
+.widget-title {font-size:clamp(20px,3.5vw,27px);font-weight:680;line-height:1.2}
+.widget-shell h2:not(.widget-title) {font-size:clamp(16px,2.65vw,21px);letter-spacing:-.025em;margin:0}
+.brand,.scope,.product,.issue,.metrics>div {display:flex;align-items:center;gap:10px}
+.brand {color:var(--sage);font-size:18px;letter-spacing:-.02em}
+.brand strong {color:var(--ink)}
+.brand span {font-size:14px;text-transform:capitalize;padding-left:12px;border-left:1px solid var(--line)}
+.scope {flex:0 1 300px}
+.scope .select {flex:1}
+.refresh {padding:6px;border-radius:50%;flex:none}
+.refresh svg {width:21px;height:21px}
+.hero,.metrics>div,.issues,.meta-grid,.section-card,.attention {
+  background:var(--bg-muted);border:1px solid var(--line);border-radius:14px;
+}
+.hero {display:grid;grid-template-columns:52% 48%;align-items:center;padding:14px 0}
+.value {display:grid;gap:5px;border-right:1px solid var(--line);padding:12px clamp(14px,4vw,32px)}
+.value>strong {font-size:clamp(20px,6vw,48px);line-height:1.2;letter-spacing:-.045em;overflow-wrap:normal}
+.value>span {font-size:16px}
+.health,.dial,.dial>div {display:grid;justify-items:center;align-items:center}
+.dial {position:relative;width:clamp(114px,22vw,172px)}
+.dial svg {width:100%}
+.dial>div {position:absolute;font-size:clamp(12px,2vw,16px)}
+.dial strong {font-size:clamp(23px,4.5vw,36px);line-height:1.15}
+.health small, .widget-shell small {display:block;color:var(--ink-muted);font-size:12px}
+.metrics {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.metrics>div {font-size:clamp(12px,1.85vw,15px);padding:clamp(10px,2vw,18px);line-height:1.25}
+.metrics strong {display:block;font-size:clamp(22px,4vw,32px)}
+.metrics svg {flex:none;width:clamp(24px,5vw,40px);height:auto;color:var(--ink-muted);stroke-width:1.15}
+.review-stock .widget-header {margin-bottom:8px}
+.link {background:none;border:0;color:var(--sage);cursor:pointer;font-size:15px;font-weight:550}
+.product {gap:9px}
+.pack {display:grid;place-items:center;background:#eae8e1;color:#575e55;border-radius:8px;flex:none;width:43px;height:39px}
+.widget-shell .pill {display:inline-block;border-radius:8px;background:var(--bg-subtle);color:var(--ink);padding:4px 9px;font-size:12px;font-weight:500}
+.widget-shell .pill-danger {background:var(--danger-bg);color:var(--danger-ink)}
+.widget-shell .pill-warning {background:var(--warning-bg);color:var(--warning-ink)}
+.widget-shell :is(.pill-success,.pill-info) {background:var(--accent);color:var(--sage)}
+.widget-shell th {font-size:13px;color:var(--ink);background:var(--bg-subtle)}
+.widget-shell td {overflow-wrap:anywhere}
+.widget-shell table {border-collapse:separate;border-spacing:0}
+.widget-shell th:first-child {border-radius:9px 0 0 9px}
+.widget-shell th:last-child {border-radius:0 9px 9px 0}
+.overview td,.overview th {padding:7px 10px;font-size:14px}
+.issues,.section-card,.meta-grid {padding:14px}
+.issue svg {color:var(--warning-ink);flex:none}
+.issue>div {flex:1}
+.issue button {flex:none}
+.issues h2 {margin-top:15px!important}
+details {border-top:1px solid var(--line-subtle);padding-top:10px}
+summary {cursor:pointer;font-weight:600;padding:5px 0}
+details .section-card {margin-top:10px}
+.kpi-value {font-size:16px;letter-spacing:-.02em}
+.draft-product {flex-wrap:wrap}
+.draft-product strong {flex:1 1 90px}
+@media(max-width:620px){
+ .overview .scope {flex:1 1 100%}
+ .metrics {gap:6px}
+ .metrics>div {flex-direction:column;align-items:flex-start;gap:4px;padding:9px}
+ .overview td {padding:0;font-size:13px}
+ .overview tr {grid-template-columns:1.6fr 1fr .6fr 1.4fr;gap:7px}
+ .overview td[data-label="Status"] {grid-column:auto}
+ .overview .pill {padding:4px 6px}
+ .section-card,.issues {padding:10px}
+ .product strong {flex:1}
+ .widget-shell td {width:auto}
+ .value>strong {overflow-wrap:anywhere}
+ .value>span {font-size:13px}
+ .issue {gap:6px;font-size:13px}
+ .issue .btn {padding:6px 9px}
+ .meta-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(prefers-reduced-motion:reduce){.widget-shell * {transition:none!important;animation:none!important}}
+
+.value .large-amount {font-size:clamp(19px,3.7vw,32px); overflow-wrap:anywhere}
+.widget-shell .input::placeholder {color:var(--ink-muted);opacity:1}
+.widget-shell .pill-neutral {color:var(--ink)}
+.widget-shell .chip.active {background:var(--accent);border-color:var(--sage)}
+@media(min-width:621px) {
+  .widget-shell:not(.overview) table:not(.draft) td:first-child {width:30%}
+  .widget-shell:not(.overview) table:not(.draft) td.num {font-variant-numeric:tabular-nums}
+}
+@media(max-width:420px) {
+  .overview tr {grid-template-columns:1.4fr 1fr .65fr 1.45fr}
+  .overview td[data-label="Status"] .pill {font-size:11px}
+  .metrics>div {padding:8px}
+}

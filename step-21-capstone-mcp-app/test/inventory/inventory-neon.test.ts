@@ -536,6 +536,13 @@ describe("Stockroom Inventory Prompt 4 real Neon suite", () => {
       ),
     );
     const trNum = String(trCreated.transferNumber);
+    const restricted=await callToolRaw(staffWh1.accessToken,"open_inventory_dashboard",{warehouseCode:"WH-LHR-1"},334);
+    const rows=structuredContentOf(restricted).inTransitTransfers as Array<Record<string,unknown>>;
+    expect(rows.find(r=>r.transferNumber===trNum)).toMatchObject({sourceWarehouseCode:null,sku:"OIL-5LTR",outstandingQty:10});
+    expect(resultTextOf(restricted)).toContain(trNum);
+    expect(JSON.stringify(restricted.payload)).not.toContain("WH-LHR-2");
+    expect(JSON.stringify(restricted.payload)).not.toContain("PKR ");
+    expect((await callToolRaw(staffWh1.accessToken,"open_inventory_dashboard",{warehouseCode:"WH-LHR-2"},335)).payload.result?.isError).toBe(true);
     const trRcp = structuredContentOf(
       await callTool(
         supWh1.accessToken,
@@ -558,6 +565,9 @@ describe("Stockroom Inventory Prompt 4 real Neon suite", () => {
       ),
     );
     expect(trRcp.status).toBe("received_with_discrepancy");
+    const privateDash=await callToolRaw(staffWh1.accessToken,"open_inventory_dashboard",{},336);
+    expect(resultTextOf(privateDash)).toContain(trNum);
+    expect(JSON.stringify(privateDash.payload)).not.toContain("cartons leaked");
 
     // Staff cannot confirm receipt, cannot approve correction, and cannot export company data
     const staffExport = await callToolRaw(staffWh1.accessToken, "export_inventory_snapshot", {}, 36);
@@ -1532,5 +1542,54 @@ describe("Restricted connector, isolated fresh companies",()=>{
     const saved=moves.map(r=>{if(r.status==="rejected")throw r.reason;return r.value});
     expect(saved[0]!.movementId).toBe(saved[1]!.movementId);
     expect(saved.filter(r=>r.idempotentReplay)).toHaveLength(1);
+  });
+});
+
+describe("Dashboard receipt accounting and scoped history",()=>{
+  for(const shortageQty of [0,2]) inventoryCase("accounts for 8 usable and "+shortageQty+" final short",async ids=>{
+    const orgId="isolated_"+crypto.randomUUID();
+    ids.add(orgId);
+    const actor={orgId,actorUserId:crypto.randomUUID(),actorMembershipId:crypto.randomUUID()};
+    await forTenant({orgId,env,dbBinding:"HYPERDRIVE"},async tx=>{
+      for(const code of ["NORTH","SOUTH"])await createWarehouseInDb(tx,{orgId,warehouseId:code,code,name:code,isPilot:code==="NORTH"});
+      const p=await upsertProductInDb(tx,{orgId,sku:"GRAIN",name:"Grain",categoryCode:"FOOD",categoryName:"Food",
+        unitCode:"BAG",unitLabel:"Bag",decimalPlaces:0,active:true});
+      await tx.query("INSERT INTO public.warehouse_stock(org_id,warehouse_id,product_id,qty_on_hand) VALUES ($1,'SOUTH',$2,35),($1,'NORTH',$2,0)",[orgId,p.productId]);
+      await tx.query(`INSERT INTO public.stock_movements(org_id,movement_id,warehouse_id,product_id,movement_kind,qty_delta,balance_before,balance_after,reference_type,reference_id,reason,actor_user_id,actor_membership_id)
+        VALUES ($1,'opening','SOUTH',$2,'opening_balance',35,0,35,'seed','fixture','Opening',$3,$4)`,[orgId,p.productId,actor.actorUserId,actor.actorMembershipId]);
+      const transfer=await createWarehouseTransferInDb(tx,{...actor,sourceWarehouseId:"SOUTH",sourceWarehouseCode:"SOUTH",
+        destWarehouseId:"NORTH",destWarehouseCode:"NORTH",lines:[{sku:"GRAIN",qty:10}],requestFingerprint:"dispatch"});
+      const receipt=await confirmReceiptInDb(tx,{...actor,actorRole:"supervisor",warehouseId:"NORTH",version:0,
+        targetType:"transfer",targetIdOrNumber:transfer.transferId,requestFingerprint:"receive",
+        lines:[{sku:"GRAIN",usableQty:8,damagedQty:0,shortageQty,damageOrShortageNote:shortageQty?"Confirmed short":null}]});
+      expect(receipt.status).toBe(shortageQty?"received_with_discrepancy":"partially_received");
+      expect(receipt.lines[0]?.remainingOpenQty).toBe(2-shortageQty);
+      const stock=await listWarehouseStockFromDb(tx,orgId,["NORTH","SOUTH"]);
+      expect(stock.map(r=>[r.warehouseCode,r.qtyOnHandMillis,r.qtyInTransitInMillis]))
+        .toEqual([["NORTH",8000n,shortageQty?0n:2000n],["SOUTH",25000n,0n]]);
+      await tx.query(`INSERT INTO public.stock_correction_requests(org_id,correction_id,warehouse_id,product_id,
+        correction_type,recorded_qty_before,target_qty,qty_delta,abs_units,requires_manager,reason,status,
+        requested_by,requested_by_membership_id,requested_at,decided_by,decided_at)
+        SELECT $1,'case-'||i,'NORTH',$2,'damage',8,7,-1,1,true,'Damaged',
+          CASE WHEN i=0 THEN 'pending_approval' ELSE 'rejected' END,$3,$4,now()-(40-i)*interval '1 hour',
+          CASE WHEN i>0 THEN 'other' END,CASE WHEN i>0 THEN now() END FROM generate_series(0,35) i`,
+        [orgId,p.productId,actor.actorUserId,actor.actorMembershipId]);
+      const dash=await getDashboardSummaryFromDb(tx,orgId,["NORTH"],Date.now(),["NORTH"],actor.actorUserId);
+      expect(dash.stockLineCount).toBe(1);
+      expect(dash.historyCounts).toEqual({pending:1,history:35,discrepancies:shortageQty?1:0});
+      expect(dash.pendingCorrections[0]).toMatchObject({correctionId:"case-0",qtyDelta:-1,unitCode:"BAG",ownRequest:true});
+      expect(dash.recentCorrections).toHaveLength(10);
+      expect(dash.inTransitTransfersCount).toBe(shortageQty?0:1);
+      if(!shortageQty)expect(dash.inTransitTransfers[0]).toMatchObject({sourceWarehouseCode:null,dispatchedQty:10,outstandingQty:2});
+      const all=await getDashboardSummaryFromDb(tx,orgId,["SOUTH","NORTH"]);
+      if(!shortageQty)expect(all.inTransitTransfers[0]?.sourceWarehouseCode).toBe("SOUTH");
+      expect(all.stockLineCount).toBe(2);
+      expect((await getDashboardSummaryFromDb(tx,orgId,["NORTH"],Date.now(),["NORTH"],actor.actorUserId,4)).recentCorrections).toHaveLength(5);
+    });
+    const other="isolated_"+crypto.randomUUID(); ids.add(other);
+    await forTenant({orgId:other,env,dbBinding:"HYPERDRIVE"},async tx=>{
+      const hidden=await getDashboardSummaryFromDb(tx,orgId,["NORTH","SOUTH"]);
+      expect(hidden).toMatchObject({stockLineCount:0,inTransitTransfers:[],pendingCorrections:[],recentDiscrepancies:[]});
+    });
   });
 });

@@ -1,3 +1,4 @@
+import { Brand, Product } from "../shared/visuals";
 import { useEffect, useRef, useState } from "react";
 import { displayDate, formatPkr, KpiCard } from "../shared/kpi-card";
 import { createLatestRequest } from "../shared/latest-request";
@@ -63,14 +64,17 @@ export function PoCardView({
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const nextRequest = useRef(createLatestRequest());
 
-  const activePo = payloadError ? null : localPayload ?? payload;
+  const activePo = payloadError ? null :
+    localPayload && localPayload.organizationId===payload?.organizationId && localPayload.poId===payload.poId
+      ? localPayload : payload;
 
   useEffect(() => {
     nextRequest.current();
     setIsRefreshing(false);
     setLocalPayload(null);
     setRefreshError(null);
-  }, [payload]);
+    return ()=>{nextRequest.current()};
+  }, [payload, superseded]);
 
   useEffect(() => {
     if (!activePo) return;
@@ -93,6 +97,11 @@ export function PoCardView({
       setRefreshError(res.error);
       return;
     }
+    if(res.data.organizationId!==activePo.organizationId || res.data.poId!==activePo.poId ||
+       res.data.poNumber!==activePo.poNumber || res.data.warehouseCode!==activePo.warehouseCode){
+      setRefreshError("Order details did not match this card. Refresh again.");
+      return;
+    }
     setLocalPayload(res.data);
   }
 
@@ -107,6 +116,7 @@ export function PoCardView({
       style={getSafeAreaStyle(hostContext)}
       aria-label="Stockroom Purchase Order Card"
     >
+      <Brand />
       <header className="widget-header">
         <div>
           <h2 className="widget-title">
@@ -126,7 +136,7 @@ export function PoCardView({
             <button
               type="button"
               className="btn"
-              disabled={isRefreshing || superseded}
+              disabled={!isConnected || isRefreshing || superseded}
               onClick={() => void refreshPo()}
             >
               {isRefreshing ? "Refreshing…" : "Refresh"}
@@ -211,7 +221,7 @@ export function PoCardView({
                     <tr key={`${line.lineNo}:${line.sku}`}>
                       <td data-label="Product">
                         <div>
-                          <strong>{line.sku}</strong> — {line.productName}
+                          <div className="product"><Product name={line.productName}/><strong>{line.productName}</strong></div>
                         </div>
                         <div className="widget-subtitle">{line.sku} · {line.unitCode}</div>
                         <progress aria-label={`Usable units received for ${line.sku}`} max={line.qtyOrdered} value={line.qtyUsableReceived} />
