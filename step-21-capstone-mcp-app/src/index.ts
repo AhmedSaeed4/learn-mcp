@@ -1,5 +1,5 @@
 import { getUserStateStub } from "./durable-objects/user-state";
-import { stagingOrigin, mailConfig, validStagingLink, sendStagingVerification } from "./auth/staging-mail";
+import { productionOrigin, stagingOrigin, mailConfig, validStagingLink, sendStagingVerification } from "./auth/staging-mail";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { tracing } from "cloudflare:workers";
 import { logDiagnostic } from "./telemetry/diagnostics";
@@ -522,10 +522,14 @@ export function createWorkerHandler(
         return new Response(null, {status:404});
       }
       const verification = url.pathname === "/api/auth/send-verification-email";
-      const hostedMail = verification && url.origin === stagingOrigin &&
-        workerEnv.QUEUE_NAME_PREFIX === "learn-mcp-step-21-staging"
-        ? mailConfig((workerEnv as Env & {STAGING_MAIL?:string}).STAGING_MAIL) : null;
-      if (verification && !hostedMail && (url.origin === stagingOrigin || !authOptions.deliverVerification)) {
+      const mailEnv = workerEnv as Env & {STAGING_MAIL?:string; PRODUCTION_MAIL?:string};
+      const hosted = url.origin === productionOrigin || url.origin === stagingOrigin;
+      const rawMail = url.origin === productionOrigin && workerEnv.QUEUE_NAME_PREFIX === "learn-mcp-step-21"
+        ? mailEnv.PRODUCTION_MAIL
+        : url.origin === stagingOrigin && workerEnv.QUEUE_NAME_PREFIX === "learn-mcp-step-21-staging"
+          ? mailEnv.STAGING_MAIL : undefined;
+      const hostedMail = verification && hosted ? mailConfig(rawMail,url.origin) : null;
+      if (verification && !hostedMail && (hosted || !authOptions.deliverVerification)) {
         return new Response("Verification delivery unavailable", {status:503});
       }
       if (request.method === "GET" && url.pathname === "/health") {
@@ -672,8 +676,8 @@ export function createWorkerHandler(
       try {
         auth = createAuth(workerEnv, baseURL, hostedMail ? {
           async deliverVerification(email, link) {
-            if (recipient?.email === email && baseURL === stagingOrigin)
-              delivered = await sendStagingVerification(hostedMail,email,recipient.id,link,secret);
+            if (recipient?.email === email && baseURL === url.origin)
+              delivered = await sendStagingVerification(hostedMail,email,recipient.id,link,secret,fetch,baseURL);
           },
         } : authOptions);
       } catch (error) {
@@ -912,11 +916,11 @@ export function createWorkerHandler(
         url.pathname.startsWith("/api/auth/") ||
         url.pathname === "/api/auth"
       ) {
-        if (baseURL === stagingOrigin && url.pathname.replace(/\/$/,"").toLowerCase() === "/api/auth/verify-email") {
+        if ((baseURL === stagingOrigin || baseURL === productionOrigin) && url.pathname.replace(/\/$/,"").toLowerCase() === "/api/auth/verify-email") {
           const session = await auth.api.getSession({headers:request.headers});
           if (request.method !== "GET" || !session ||
-              !await validStagingLink(session.user.email,session.user.id,request.url,secret))
-            return new Response("Open the original link while signed in to the matching staging account.",{
+              !await validStagingLink(session.user.email,session.user.id,request.url,secret,baseURL))
+            return new Response("Open the original link while signed in to the matching account.",{
               status:403, headers:{"Cache-Control":"no-store","Referrer-Policy":"no-referrer"},
             });
         }

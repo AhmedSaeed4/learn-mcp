@@ -1,25 +1,29 @@
 import {randomBytes} from "node:crypto";
 import {resolve} from "node:path";
 import {createInterface} from "node:readline/promises";
-import {stagingOrigin as origin,verificationToken} from "../src/auth/staging-mail.ts";
-import {accountReader,check,inspect,worker} from "./staging-guard.ts";
+import {verificationToken} from "../src/auth/staging-mail.ts";
+import {accountReader,check,inspect,stagingTarget,type Target} from "./staging-guard.ts";
 import {extractCookies,mintReadOnlySmokeToken,privateManagerLogin,type SmokeFetch} from "./smoke-auth.ts";
 import {readMcpResponse} from "./mcp-release-checks.ts";
 import {mcpRequest} from "./smoke.ts";
 
-const company="Step 21 Synthetic Smoke";
-const warehouse="WH-SMOKE";
 const operations=["signup-manager","signup-reader","send-manager","send-reader","verify-manager",
   "verify-reader","identify","warehouse","invite","accept","staff","grant","check"];
 
-export async function onboard(action:string,e:NodeJS.ProcessEnv,send:SmokeFetch) {
+export async function onboard(action:string,e:NodeJS.ProcessEnv,send:SmokeFetch,t:Target=stagingTarget) {
+  const {origin,mode}=t;
+  const prefix=mode.toUpperCase();
+  const company=mode==="production"?"Step 21 Production Smoke":"Step 21 Synthetic Smoke";
+  const warehouse=mode==="production"?"WH-PROD-SMOKE":"WH-SMOKE";
+  if(mode==="production" && action==="check") check(e.STOCKROOM_SMOKE_WAREHOUSE===warehouse);
+  const invitationId=e[prefix+"_INVITATION_ID"];
   check(operations.includes(action));
   const reader=action.endsWith("-reader") || action==="accept" || action==="check";
-  const email=reader ? e.STOCKROOM_SMOKE_EMAIL : e.STAGING_MANAGER_EMAIL;
-  const password=reader ? e.STOCKROOM_SMOKE_PASSWORD : e.STAGING_MANAGER_PASSWORD;
+  const email=reader ? e.STOCKROOM_SMOKE_EMAIL : e[prefix+"_MANAGER_EMAIL"];
+  const password=reader ? e.STOCKROOM_SMOKE_PASSWORD : e[prefix+"_MANAGER_PASSWORD"];
   const org=e.STOCKROOM_SMOKE_ORG;
   check(email && email===email.toLowerCase() && password && password.length>=20 &&
-    e.STOCKROOM_SMOKE_EMAIL!==e.STAGING_MANAGER_EMAIL);
+    e.STOCKROOM_SMOKE_EMAIL!==e[prefix+"_MANAGER_EMAIL"]);
   const json=async (path:string,body?:unknown,cookie="")=>{
     const response=await send(origin+path,{
       method:body?"POST":"GET",headers:{Origin:origin,Accept:"application/json",
@@ -45,8 +49,8 @@ export async function onboard(action:string,e:NodeJS.ProcessEnv,send:SmokeFetch)
       return;
     }
     if(action.startsWith("verify-")){
-      const link=e.STAGING_VERIFY_LINK??"";
-      const token=verificationToken(link);
+      const link=e[prefix+"_VERIFY_LINK"]??"";
+      const token=verificationToken(link,origin);
       const claims=JSON.parse(Buffer.from(token.split(".")[1],"base64url").toString());
       check(claims.email===email && claims.exp>Date.now()/1000);
       const result=await send(link,{headers:{Cookie:cookie}});
@@ -56,17 +60,17 @@ export async function onboard(action:string,e:NodeJS.ProcessEnv,send:SmokeFetch)
     check(user.email===email && user.emailVerified===true);
     if(action.startsWith("verify-")) return;
     check(org && /^[\w-]{1,100}$/.test(org));
-    check(e.STAGING_INVITATION_ID && /^[\w-]{1,128}$/.test(e.STAGING_INVITATION_ID));
-    const page=await (await json("/invitations?id="+e.STAGING_INVITATION_ID,undefined,cookie)).text();
+    check(invitationId && /^[\w-]{1,128}$/.test(invitationId));
+    const page=await (await json("/invitations?id="+invitationId,undefined,cookie)).text();
     check(page.includes("<strong>Company:</strong> "+company+"</div>") &&
-      page.includes("Role: member") && page.includes('name="invitationId" value="'+e.STAGING_INVITATION_ID+'"'));
-    const result=await (await json("/invitations/accept",{invitationId:e.STAGING_INVITATION_ID},cookie)).json() as any;
+      page.includes("Role: member") && page.includes('name="invitationId" value="'+invitationId+'"'));
+    const result=await (await json("/invitations/accept",{invitationId:invitationId},cookie)).json() as any;
     check(result.ok===true && result.organizationId===org && result.role==="member");
     return;
   }
   if(action!=="identify" || org) check(org && /^[\w-]{1,100}$/.test(org));
   const login={origin,email,password,organizationId:org,fetchFn:send};
-  const token=reader ? (await mintReadOnlySmokeToken(login)).accessToken : await privateManagerLogin(login);
+  const token=reader ? (await mintReadOnlySmokeToken(login)).accessToken : await privateManagerLogin(login,mode);
   async function tool(name:string,args:Record<string,unknown>={}) {
     const response=await mcpRequest(origin+"/mcp","tools/call",{name,arguments:args},token,send);
     check(response.ok);
@@ -118,16 +122,32 @@ export async function onboard(action:string,e:NodeJS.ProcessEnv,send:SmokeFetch)
   if(action==="invite"){
     check(result.email===memberEmail && result.role==="member" && result.status==="pending");
     check(typeof result.invitationId==="string" && /^[\w-]{1,128}$/.test(result.invitationId));
-    console.log("STAGING_INVITATION_ID",result.invitationId);
+    console.log(prefix+"_INVITATION_ID",result.invitationId);
   }
 }
 
 // A single short-lived local dev server. No public listener or deployable application route.
-async function main(){
-  const e=process.env,action=process.argv[2];
-  check(!e.CI && !e.GITHUB_ACTIONS && !e.OWNER_DATABASE_URL && !e.STAGING_MAIL &&
+export async function main(t:Target=stagingTarget,ciCheck=false){
+  const {worker,origin,mode}=t;
+  const prefix=mode.toUpperCase();
+  const e={...process.env},action=process.argv[2];
+  if(ciCheck) check(mode==="production" && action==="check" && e.GITHUB_ACTIONS==="true" &&
+    !e.PRODUCTION_MANAGER_EMAIL && !e.PRODUCTION_MANAGER_PASSWORD);
+  else check(!e.CI && !e.GITHUB_ACTIONS);
+  check(!e.OWNER_DATABASE_URL && !e.STAGING_MAIL && !e.PRODUCTION_MAIL &&
     e.CONFIRM_PRIVATE_SETUP===worker && process.argv.length===3 && operations.includes(action));
-  check(e.STAGING_PRIVATE_VERSION && e.STAGING_PRIVATE_VERSION===await inspect(accountReader(e),"private",e.STAGING_ZONE_IDS??""));
+  if(mode==="production" && !ciCheck) {
+    check(!e.STOCKROOM_SMOKE_EMAIL && !e.STOCKROOM_SMOKE_PASSWORD && !e.STAGING_MANAGER_EMAIL &&
+      !e.STAGING_PRIVATE_VERSION && e.PRODUCTION_READER_EMAIL && e.PRODUCTION_MANAGER_EMAIL);
+    e.STOCKROOM_SMOKE_EMAIL=e.PRODUCTION_READER_EMAIL;
+    if(e.PRODUCTION_READER_PASSWORD) e.STOCKROOM_SMOKE_PASSWORD=e.PRODUCTION_READER_PASSWORD;
+  }
+  // Vite needs the Cloudflare identity and target, never the onboarding credentials.
+  for(const key of ["PRODUCTION_MANAGER_PASSWORD","PRODUCTION_READER_PASSWORD","STAGING_MANAGER_PASSWORD",
+    "STOCKROOM_SMOKE_PASSWORD","PRODUCTION_VERIFY_LINK","STAGING_VERIFY_LINK"])
+    delete process.env[key];
+  const version=e[prefix+"_PRIVATE_VERSION"];
+  check(version && version===await inspect(accountReader(e,fetch,t),"private",e[prefix+"_ZONE_IDS"]??"",t));
   const {createServer}=await import("vite");
   const {cloudflare}=await import("@cloudflare/vite-plugin");
   const capability=randomBytes(32).toString("hex");
@@ -159,7 +179,7 @@ async function main(){
     };
     const health=await (await send(origin+"/health")).json() as any;
     check(health.ok===true && health.worker===worker);
-    await onboard(action,e,send);
+    await onboard(action,e,send,t);
   });
 }
 

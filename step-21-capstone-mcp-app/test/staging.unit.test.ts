@@ -1,3 +1,5 @@
+import {productionBase} from "../scripts/production-release.ts";
+import {productionTarget as prod,stagingTarget,type Target} from "../scripts/staging-guard.ts";
 import {onboard,withOperatorRelay} from "../scripts/staging-onboard.ts";
 import relay from "../operator/relay.ts";
 import {it,expect,vi,afterEach} from "vitest";
@@ -16,7 +18,9 @@ const script="/workers/scripts/"+worker;
 const email="reader@example.org";
 const mail={sender:"mail@example.org",apiKey:"xkeysib-"+"a".repeat(24),recipients:[email,"manager@example.org"]};
 const config=JSON.stringify(mail);
-function inventory(present=false) {
+function inventory(present=false,target:Target=stagingTarget) {
+  const {worker,d1,hd,runtimeKeys,endpoint}=target;
+  const script="/workers/scripts/"+worker;
   const data:Record<string,any>={
     "/workers/subdomain":{subdomain:"foodninja2069"},
     ["/d1/database/"+d1]:{uuid:d1,name:worker+"-auth"},
@@ -28,6 +32,7 @@ function inventory(present=false) {
     [script+"/deployments"]:{deployments:[{versions:[{percentage:100,version_id:crypto.randomUUID()}]}]},
     [script+"/schedules"]:{schedules:[]},
     [script+"/settings"]:{bindings:[{name:"AUTH_DB",type:"d1",database_id:d1},{name:"HYPERDRIVE",type:"hyperdrive",id:hd},
+      {type:"plain_text",name:"QUEUE_NAME_PREFIX",text:worker},{type:"plain_text",name:"BETTER_AUTH_URL",text:target.origin},
       ...runtimeKeys.map(name=>({type:"secret_text",name}))]},
   };
   return {data,get:async(path:string)=>data[path]};
@@ -163,16 +168,16 @@ it("stops onboarding on delivery failure and rejects another mailbox's link befo
   expect(send).toHaveBeenCalledTimes(3);
 });
 
-function onboardingFixture(fault="") {
-  const org="synthetic-company", warehouse="WH-SMOKE";
-  const inputs={STOCKROOM_SMOKE_ORG:org,STAGING_MANAGER_EMAIL:"manager@example.org",
+function onboardingFixture(fault="",target:Target=stagingTarget) {
+  const org="synthetic-company", warehouse=target.mode==="production"?"WH-PROD-SMOKE":"WH-SMOKE";
+  const inputs={STOCKROOM_SMOKE_WAREHOUSE:warehouse,STOCKROOM_SMOKE_ORG:org,STAGING_MANAGER_EMAIL:"manager@example.org",
     STAGING_MANAGER_PASSWORD:crypto.randomUUID(),STOCKROOM_SMOKE_EMAIL:email,
     STOCKROOM_SMOKE_PASSWORD:crypto.randomUUID()};
   const paths:string[]=[],tools:string[]=[];
   let scope="",state="",challenge="",account="",sid="";
   const send=async(input:string|URL|Request,init?:RequestInit)=>{
     const url=new URL(String(input));
-    expect(url.origin).toBe(stagingOrigin);
+    expect(url.origin).toBe(target.origin);
     const path=url.pathname;
     paths.push(path);
     const reply=Response.json.bind(Response);
@@ -183,7 +188,7 @@ function onboardingFixture(fault="") {
       state=url.searchParams.get("state")!;
       challenge=url.searchParams.get("code_challenge")!;
       expect(url.searchParams.get("code_challenge_method")).toBe("S256");
-      expect(url.searchParams.get("resource")).toBe(stagingOrigin+"/mcp");
+      expect(url.searchParams.get("resource")).toBe(target.origin+"/mcp");
       return new Response(null,{status:302,headers:{location:"/login?sig=fixture"}});
     }
     if(path.endsWith("/sign-in/email")){
@@ -211,11 +216,11 @@ function onboardingFixture(fault="") {
     const manager=account===inputs.STAGING_MANAGER_EMAIL;
     if(path.endsWith("/token")){
       const params=new URLSearchParams(String(init?.body));
-      expect(params.get("resource")).toBe(stagingOrigin+"/mcp");
+      expect(params.get("resource")).toBe(target.origin+"/mcp");
       const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(params.get("code_verifier")!));
       expect(Buffer.from(digest).toString("base64url")).toBe(challenge);
       expect(scope).toBe(manager?"openid profile email stockroom:read stockroom:write stockroom:admin":"stockroom:read");
-      const aud=manager?[stagingOrigin+"/mcp",stagingOrigin+"/api/auth/oauth2/userinfo"]:stagingOrigin+"/mcp";
+      const aud=manager?[target.origin+"/mcp",target.origin+"/api/auth/oauth2/userinfo"]:target.origin+"/mcp";
       return reply({access_token:await signJWT({sub:account,org_id:org,sid:fault==="session"?"other":sid,
         aud,scope:fault==="scope"?scope+" offline_access":scope},"synthetic",300)});
     }
@@ -223,7 +228,7 @@ function onboardingFixture(fault="") {
     const {name}=body().params;
     tools.push(name);
     const result=(data:object)=>reply({id:1,result:{structuredContent:{organizationId:org,...data}}});
-    if(name==="who_am_i") return result({organizationName:"Step 21 Synthetic Smoke",email:account,
+    if(name==="who_am_i") return result({organizationName:target.mode==="production"?"Step 21 Production Smoke":"Step 21 Synthetic Smoke",email:account,
       role:manager || fault==="admin"?"admin":"member"});
     if(name==="list_my_warehouses") return result({effectiveRole:fault==="role"?"supervisor":"staff",
       warehouses:[{code:warehouse,active:true,accessKind:"permanent",canWrite:fault==="write"}]});
@@ -267,4 +272,76 @@ it.each(["success","listen failure","action failure"])("closes the operator rela
   else await expect(result).rejects.toThrow(phase);
   expect(action).toHaveBeenCalledTimes(phase==="listen failure"?0:1);
   expect(server.close).toHaveBeenCalledTimes(1);
+});
+
+it("pins the private production build, relay and separate mail configuration",async()=>{
+  vi.stubEnv("STOCKROOM_WORKERS_DEV_SUBDOMAIN","foodninja2069");
+  vi.stubEnv("CONFIRM_PRIVATE_SETUP",prod.worker);
+  await privateConfig(prod);
+  const parsed=await loadAndParseConfig(resolve("cloudflare.config.ts"),{mode:"production-private",isPreview:false});
+  const ctx={buildContext:{mode:"production-private",isPreview:false}};
+  validateOutput(ctx,parsed.config.worker,prod);
+  expect(()=>validateOutput(ctx,parsed.config.worker)).toThrow();
+  const local=await loadAndParseConfig(resolve("operator/cloudflare.config.ts"),{mode:"development",isPreview:false});
+  expect(local.config.worker?.env?.TARGET).toMatchObject({worker:prod.worker,dev:{remote:true}});
+  expect(Object.keys(initialSecrets(config,prod))).toEqual(prod.runtimeKeys);
+  const extra=JSON.stringify({...mail,recipients:[...mail.recipients,"buyer@example.org"]});
+  expect(mailConfig(extra,prod.origin)?.recipients).toHaveLength(3);
+  expect(mailConfig(extra)).toBeNull();
+  expect(()=>initialSecrets(extra,prod)).toThrow();
+});
+it("blocks accidental production creation, interrupted secret upload and staging resources",async()=>{
+  await inspect(inventory(false,prod).get,"absent","none",prod);
+  const {data,get}=inventory(true,prod);
+  const root="/workers/scripts/"+prod.worker;
+  await expect(inspect(get,"absent","none",prod)).rejects.toThrow();
+  await expect(inspect(inventory(true).get,"private","none",prod)).rejects.toThrow();
+  await inspect(get,"private","none",prod);
+  data[root+"/settings"].bindings.at(-1).name="STAGING_MAIL";
+  await expect(inspect(get,"private","none",prod)).rejects.toThrow();
+  data[root+"/settings"].bindings.pop();
+  await expect(inspect(get,"private","none",prod)).rejects.toThrow();
+});
+it("requires exact production version or a public Worker with exclusive consumers",async()=>{
+  const {data}=inventory(true,prod);
+  const root="/workers/scripts/"+prod.worker;
+  const version=data[root+"/deployments"].deployments[0].versions[0].version_id;
+  const vars={...env,PRODUCTION_ZONE_IDS:"none",PRODUCTION_BASE_STATE:"private",PRODUCTION_PRIVATE_VERSION:version};
+  const read:typeof fetch=async input=>Response.json({success:true,result:data[String(input).replace("https://api.cloudflare.com/client/v4","").replace("/accounts/"+releaseAccountId,"")]});
+  expect(await productionBase(vars,read)).toBe(version);
+  await expect(productionBase({...vars,PRODUCTION_PRIVATE_VERSION:crypto.randomUUID()},read)).rejects.toThrow();
+  data[root+"/subdomain"].enabled=true;
+  await expect(productionBase(vars,read)).rejects.toThrow();
+  const live={...vars,PRODUCTION_BASE_STATE:"public",PRODUCTION_PRIVATE_VERSION:""};
+  await expect(productionBase(live,read)).rejects.toThrow();
+  for(const q of data["/queues"]){
+    q.queue_id=crypto.randomUUID().replaceAll("-","");
+    q.consumers_total_count=1;
+    data["/queues/"+q.queue_id+"/consumers"]=[{type:"worker",script_name:prod.worker}];
+  }
+  expect(await productionBase(live,read)).toBe(version);
+  data["/queues/"+data["/queues"][0].queue_id+"/consumers"][0].script_name=worker;
+  await expect(productionBase(live,read)).rejects.toThrow();
+});
+it("never sends staging links or a wrong recipient through production",async()=>{
+  const key="synthetic".repeat(6);
+  const path="/api/auth/verify-email?token="+await signJWT({email,userId:"reader"},key,900)+"&callbackURL=%2Finvitations";
+  const post=vi.fn(async()=>new Response(null,{status:503}));
+  const send=(origin:string,to=email)=>sendStagingVerification(mail,to,"reader",origin+path,key,post,prod.origin);
+  expect(await send(stagingOrigin)).toBe(false);
+  expect(await send(prod.origin,mail.recipients[1])).toBe(false);
+  expect(post).not.toHaveBeenCalled();
+  expect(await send(prod.origin)).toBe(false);
+  expect(post).toHaveBeenCalledOnce();
+});
+
+it.each(["","unverified","org","scope","admin","role","write"])("gates private promotion on read-only production OAuth (%s)",async fault=>{
+  const {inputs,send,tools}=onboardingFixture(fault,prod);
+  const result=onboard("check",inputs,send,prod);
+  if(fault) await expect(result).rejects.toThrow();
+  else {
+    await result;
+    expect(tools).toEqual(["who_am_i","list_my_warehouses"]);
+  }
+  await expect(onboard("check",{...inputs,STOCKROOM_SMOKE_WAREHOUSE:"WH-SMOKE"},send,prod)).rejects.toThrow();
 });

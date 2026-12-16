@@ -93,3 +93,11 @@ Verification precedes invitation queries, rendering and acceptance. Only company
 - test/inventory/inventory-neon.test.ts — "serializes competing orders, opposing transfers and stale partial receipts" (isolated Neon suite passed)
 
 A manager checks physical evidence. A different writer consumes the matching voucher under row lock. The manager generation is checked again at consumption. D1 and Neon cannot commit access changes atomically together.
+
+## Production provisioning and verification
+
+The [operator checklist](RELEASE.md#5-production-operator-checklist) separates private creation, onboarding, first promotion and routine updates. Only an absent target qualifies for first upload. Explicit version, account, resource, route, queue and secret checks fail closed on drift. Use an exclusive window because Cloudflare upload and absence checks are separate operations. Workers Scripts Edit is powerful across the account. Keep it short-lived for operators and isolated behind the reviewed production environment in CI. Inventory proves secret names and types only. Verify independent key provenance, backups, mailbox control and sender status separately.
+
+The server selects Brevo credentials by canonical origin and Worker prefix. Production enrollment is operator-allowlisted and staging stays limited to two addresses. The authenticated session determines the recipient. A Durable Object enforces a five-minute cooldown. Delivery requires a signed email and user ID, fixed callback and at most 15 minutes of validity. Verification requires the matching signed-in account. Invitation acceptance, live D1 membership, warehouse grants, tenant RLS and typed confirmations remain independent checks. Never log provider payloads, query tokens, cookies or credentials. Hosted tracing and invocation logs are disabled. Inspect redacted application events and audit records instead.
+
+The private relay is loopback-only with a per-process capability. It requires the operator's trusted machine and a pinned service binding. CI may request only the reader check on the private production path. Routine deployment supplies no secrets file. Require fresh approval after any failure and reconcile outstanding inventory operations before resuming.

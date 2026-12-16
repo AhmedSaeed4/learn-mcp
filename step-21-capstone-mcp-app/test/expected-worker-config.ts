@@ -16,7 +16,7 @@ function expectedWorker(
     observability: {
       redactQueryString: true,
       logs: { enabled: true, headSamplingRate: 1, invocationLogs: false },
-      traces: { enabled: !name.endsWith("-staging"), headSamplingRate: 1 },
+      traces: { enabled: name.endsWith("-dev") || name.endsWith("-test"), headSamplingRate: 1 },
     },
     bindings: {
       AUTH_DB: { type: "d1", id: d1, name: `${name}-auth` },
@@ -38,7 +38,7 @@ function expectedWorker(
         worker: name,
         exportName: "StockroomLifecycleWorkflow",
       },
-      ...(name.endsWith("-staging") ? { STAGING_MAIL: { type:"secret" } } : {}),
+      ...(name.endsWith("-staging") ? { STAGING_MAIL: { type:"secret" } } : name==="learn-mcp-step-21" ? { PRODUCTION_MAIL:{type:"secret"} } : {}),
       BETTER_AUTH_SECRET: { type: "secret" },
       REQUEST_STATE_HMAC_SECRET: { type: "secret" },
     },

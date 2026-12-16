@@ -36,7 +36,7 @@ Set separate, non-reused values in each environment (and enable **Required revie
 PRs run offline checks only. On main, the integration job uses the allowlisted test endpoint and existing branch marker. Its simulated D1 uses fixture signing keys. Before enabling releases, configure required production reviewers and prevent self-review. Each release checks main after checkout. Production also checks the [run approval history](https://docs.github.com/en/rest/actions/workflow-runs#get-the-review-history-for-a-workflow-run) before any migration. Start a new dispatch for a retry so a prior review cannot carry over.
 
 1. CI refuses bootstrap and cannot replace secrets or skip authenticated smoke. First provisioning requires separate operator verification of an absent Worker and traffic isolation including preview and workers.dev routes. Stop if either cannot be proven. Provision distinct secrets, a verified reader and a read-only warehouse grant under isolation. Test denied public traffic and authorized runner access before promotion.
-2. Use the staging-only verification procedure below. Delivery remains disabled outside staging.
+2. Use the matching private procedure. Production has a separate mail credential and recipient policy.
 3. Rehearse delayed approval, wrong company, empty assignment and wrong role. During rollback pause writes and consumers. Test schema compatibility, reconcile pending batches, ledger totals, receipt versions and deterministic Workflow IDs. Prefer a forward fix over reverting to code that bypasses voucher review. These rehearsals are pending.
 
 ### Account 4 staging only, before first normal release
@@ -122,14 +122,108 @@ Always apply D1 and Neon migrations **before** deploying Worker code that querie
    npm run db:migrate -- --production --confirm-endpoint ep-lucky-smoke-avhchyeg.c-11.us-east-1.aws.neon.tech
    ```
 
-## 5. Worker Secrets & Hyperdrive Connector Password (Run Locally Before First Traffic)
+## 5. Production operator checklist
 
-1. Staging uses the private first upload above. Never reinitialize its secrets during release. The following production instructions remain separate.
-   ```bash
-   npx cf workers secrets update BETTER_AUTH_SECRET --mode production --worker learn-mcp-step-21 --type secret_text
-   npx cf workers secrets update REQUEST_STATE_HMAC_SECRET --mode production --worker learn-mcp-step-21 --type secret_text
-   ```
-2. Ensure Hyperdrives (`dc1cfc45...` staging, `cb254bcd...` production) use the restricted `stockroom_app` Postgres role (with caching disabled) and never `neondb_owner`.
+Use this sequence once for Account 4 production. The migration commands in section 4 describe what automation runs. Do not run them separately. Keep the deployed staging Worker and its credentials unchanged.
+
+### A. Approve the target and credentials
+
+1. Record the reviewed main SHA, successful isolated tests, staging smoke and client evidence. Require an independent change approval for private creation. Hold the GitHub production job for separate promotion approval. Use a clean checkout at that SHA with Node 24, locked dependencies, no local env files, no alternate CLI profiles, no debug logging, no shell transcription and encrypted user-only TEMP. Reserve an exclusive change window. The database advisory lock coordinates these scripts only. Cloudflare inventory and first upload are separate requests. Prevent other writers throughout.
+2. Reuse the production row in section 1 only. Check Account 4, Workers subdomain, every zone, no Worker, routes or custom domains for this name, unused CSV and dead-letter queues with zero messages, no conflicting lifecycle Workflow or schedules, empty dedicated D1 and the direct Neon branch mapping in project `small-hall-05859873`. Check backups, migration histories and no copied customer, staging or test rows. Confirm Hyperdrive cache disabled and its existing production `stockroom_app` login works. No new resources, seed, resets, grants to owner via Hyperdrive or connector password changes. Stop on uncertain ownership.
+3. Issue separate short-lived Cloudflare tokens restricted to Account 4 and all of its zones. Use these permission sets and verify them live before relying on them. Account permissions are broader than a single Worker. Never reuse the staging token.
+
+| Operation | Account permissions | Zone permissions |
+| --- | --- | --- |
+| Preflight and inspection | Workers Scripts Read, D1 Read, Hyperdrive Read, Queues Read | Zone Read, Workers Routes Read |
+| Private provisioning and production CI | Workers Scripts Edit, D1 Edit, Hyperdrive Read, Queues Read | Zone Read, Workers Routes Read |
+| Private onboarding with remote service binding | Workers Scripts Edit, D1 Read, Hyperdrive Read, Queues Read | Zone Read, Workers Routes Read |
+
+Scripts Edit covers consumer and Workflow updates as described in the staging notes. Do not grant DNS, Workers Routes Edit, account administration or resource creation to work around failures. Confirm the account supports the existing sign-in CPU workload, remote bindings and the required approval policy. Stop on any missing capability.
+
+4. Use an independent direct production `neondb_owner` URL for `neondb` on port 5432 at `ep-lucky-smoke-avhchyeg.c-11.us-east-1.aws.neon.tech` with URL-encoded password, `sslmode=verify-full` and optional `channel_binding=require`. Keep this in the operator vault and GitHub production migration secret only.
+5. Confirm the existing verified Brevo sender, transactional sending, disabled tracking and minimal retention. Use a separate production restricted API key with Transactional email All and every other resource None. Reserve two controlled production-only inboxes and separate random passwords of at least 32 characters in the vault. Use lowercase addresses. Check the manager and reader differ from each other and staging. Do not put credentials, links or setup output in tickets or chat.
+
+### B. Private creation from PowerShell 7
+
+Run from the step directory in a fresh non-recording process. Use hidden input or equivalent process-scoped vault injection. Replace the zone prompt with the independently confirmed sorted, comma-separated account zone IDs or `none` only for zero zones.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+function Read-StockroomSecret([string]$Label) {
+  $secret = Read-Host $Label -AsSecureString
+  try { return [System.Net.NetworkCredential]::new('', $secret).Password }
+  finally { $secret.Dispose() }
+}
+$env:CF_TELEMETRY_DISABLED = '1'
+$env:CLOUDFLARE_ACCOUNT_ID = '95ae90a2d695a1b7fb82f1859ab0fc21'
+$env:STOCKROOM_WORKERS_DEV_SUBDOMAIN = 'foodninja2069'
+$env:PRODUCTION_ZONE_IDS = Read-Host 'Verified zone inventory'
+$env:PRODUCTION_MANAGER_EMAIL = Read-StockroomSecret 'Production manager address'
+$env:PRODUCTION_READER_EMAIL = Read-StockroomSecret 'Production reader address'
+$env:STOCKROOM_SMOKE_WAREHOUSE = 'WH-PROD-SMOKE'
+$env:CONFIRM_PRIVATE_SETUP = 'learn-mcp-step-21'
+try {
+  $env:CLOUDFLARE_API_TOKEN = Read-StockroomSecret 'Inventory token'
+  $env:OWNER_DATABASE_URL = Read-StockroomSecret 'Production owner URL'
+  node scripts/production-setup.ts preflight
+  if ($LASTEXITCODE) { throw 'Stop and inspect inventory' }
+  if ((Read-Host 'After independent review type the production Worker name') -cne $env:CONFIRM_PRIVATE_SETUP) { throw 'Stopped' }
+  $env:CLOUDFLARE_API_TOKEN = Read-StockroomSecret 'Private provisioning token'
+  $env:PRODUCTION_MAIL = @{
+    sender = Read-StockroomSecret 'Verified sender'
+    apiKey = Read-StockroomSecret 'Production Brevo key'
+    recipients = @($env:PRODUCTION_MANAGER_EMAIL, $env:PRODUCTION_READER_EMAIL)
+  } | ConvertTo-Json -Compress
+  node scripts/production-setup.ts provision
+  if ($LASTEXITCODE) { throw 'Stop and reconcile before retry' }
+} finally {
+  $env:OWNER_DATABASE_URL = $env:PRODUCTION_MAIL = $env:CLOUDFLARE_API_TOKEN = $null
+}
+```
+
+Preflight uses GET and SELECT only. Provision repeats absence checks, builds widgets and the private Worker, validates the manifest before writes, applies guarded Neon then D1 migrations, checks absence again and supplies independent 48-byte auth and request-state secrets plus PRODUCTION_MAIL on first upload. Only UserState is enabled. No public traffic, previews, logging, traces, queue consumers, Workflow or cron. The temporary secrets file is removed on normal exit and handled errors. After a crash secure any residual step21-private-* directory under TEMP before proceeding.
+
+### C. Inspect and onboard privately
+
+```powershell
+$env:CLOUDFLARE_API_TOKEN = Read-StockroomSecret 'Production onboarding token'
+node scripts/production-setup.ts inspect-private
+if ($LASTEXITCODE) { throw 'Isolation failed' }
+$env:PRODUCTION_PRIVATE_VERSION = Read-Host 'Reviewed private version UUID'
+function Invoke-StockroomPrivateStep([string]$Action) {
+  try {
+    if ($Action -match 'reader$|^(accept|check)$') {
+      $env:PRODUCTION_READER_PASSWORD = Read-StockroomSecret 'Reader password'
+    } else {
+      $env:PRODUCTION_MANAGER_PASSWORD = Read-StockroomSecret 'Manager password'
+    }
+    if ($Action -like 'verify-*') { $env:PRODUCTION_VERIFY_LINK = Read-StockroomSecret 'Original mailbox link' }
+    node scripts/production-onboard.ts $Action
+    if ($LASTEXITCODE) { throw 'Inspect before any further action' }
+  } finally {
+    $env:PRODUCTION_MANAGER_PASSWORD = $env:PRODUCTION_READER_PASSWORD = $env:PRODUCTION_VERIFY_LINK = $null
+  }
+}
+```
+
+Match the version to the audited private upload and source. Independently verify disabled workers.dev and previews, no custom domains, routes or triggers and external denial of the canonical health URL. DNS failure alone proves nothing. Use only the loopback relay on 127.0.0.1 port 8791. Run one action at a time with `Invoke-StockroomPrivateStep signup-manager` and then the following actions in order. Stop on any failure.
+
+1. After signup-manager run `send-manager`, `verify-manager` and `identify`. Use the original link privately within 15 minutes. Pin `$env:STOCKROOM_SMOKE_ORG = Read-Host 'Verified Step 21 Production Smoke organization ID'` from identify.
+2. Run `warehouse` then `invite`. Verify WH-PROD-SMOKE and the intended member address. Pin `$env:PRODUCTION_INVITATION_ID = Read-StockroomSecret 'Pending member invitation ID'`.
+3. Run `signup-reader`, `send-reader`, `verify-reader`, then `accept` with the reader credentials. Keep the signup personal company separate. Confirm the synthetic membership and pending invitation history.
+4. Run `staff` and `grant` as manager. Check the exact organization and type the requested confirmation for each change. Run `check` as reader. Require fresh OAuth, D1 member, inventory Staff and exactly one active permanent warehouse assignment with writes disabled. Never add customers to this company or grant the smoke reader customer access. Close the shell and revoke temporary tokens.
+
+### D. Promote solely through CI
+
+Configure main-only `step-21-production` with required independent reviewers, self-review and bypass disabled. Protect main and workflow changes. Set environment secrets `CLOUDFLARE_API_TOKEN`, `PRODUCTION_OWNER_DATABASE_URL`, `STOCKROOM_SMOKE_EMAIL` and `STOCKROOM_SMOKE_PASSWORD` (production reader only). Set variables `CLOUDFLARE_ACCOUNT_ID`, `STOCKROOM_WORKERS_DEV_SUBDOMAIN`, `PRODUCTION_ZONE_IDS`, `STOCKROOM_SMOKE_ORG`, `STOCKROOM_SMOKE_WAREHOUSE=WH-PROD-SMOKE`, `PRODUCTION_BASE_STATE=private` and `PRODUCTION_PRIVATE_VERSION` from inspection. Never supply manager, provider, signing, bootstrap or static bearer secrets to CI.
+
+Confirm the exact current main SHA and staging evidence before approving a fresh run. CI checks approval history, resources, role, version and authenticated reader before migrations. First promotion uses the private binding for check only. Routine releases use public smoke. CI rechecks main and installed state before deploying, verifies the new public version, routes and both consumers, then repeats fresh production OAuth and MCP checks. Verify lifecycle Workflow binding, queue/DLQ routing, absence of cron and previews, CSV progress and redacted logs. Record SHA and version. Only after success set `PRODUCTION_BASE_STATE=public` and remove `PRODUCTION_PRIVATE_VERSION`. Never rerun setup for an existing Worker.
+
+### E. Recovery and verification delivery
+
+If interrupted before upload, independently prove absence, review both migration ledgers and backups and resume only compatible pending migrations through provision. If any Worker exists, use inspect-private only. Stop for manual repair under a new review if a binding, version or secret is incomplete. Never regenerate credentials, replay uncertain mutations or assume rollback restores data. Reconcile actual accounts, invitations, grants and queues before continuing. For public failures stop writes, disable public traffic and pause consumers under incident approval. Use section 6 only with a known compatible public version. With no safe public predecessor keep access closed, reconcile running jobs and restore isolation before a reviewed forward fix. A failed smoke is a failed release even after upload.
+
+After promotion, production verification is controlled enrollment. Initial recipients are the smoke pair. For approved new company creators and invited customers, a separately reviewed mail-only maintenance change can extend the PRODUCTION_MAIL recipient list to 50 unique lowercase addresses, retaining the sender, production key and smoke pair. Verify the resulting version and repeat smoke. Never rerun provisioning for this. Staging always accepts exactly two. Admins privately share the normal invitation URL. Sign in with the intended mailbox, request verification on /invitations, follow the original link in that session, then review and accept the invitation. No verification grants membership. Wait five minutes before resend. Treat 502 as uncertain, 503 as unavailable, 429 as cooldown and expired links as requiring a new send. Check delivery privately. Never set flags, reuse links across environments or print message bodies.
 
 ## 6. Safe Promotion, Queues/Workflows Compatibility & Rollback
 
@@ -147,7 +241,7 @@ Always apply D1 and Neon migrations **before** deploying Worker code that querie
 
 ## Existing hosted inventory access
 
-A hosted account can sign in to request verification. Inventory access requires a verified D1 identity even for a company creator. On staging, sign in to the matching account, open /invitations, request verification and use the original link in the same session. If delivery is unavailable, stop and ask the operator to check the staging recipient list and delivery configuration. Sign in again and reconnect after verification. Production has no configured mail delivery in this implementation. Confirm existing verified identities before rollout. New production onboarding remains blocked pending a reviewed delivery path. Never change verification flags manually.
+A hosted account can sign in to request verification. Inventory access requires a verified D1 identity even for a company creator. On staging, sign in to the matching account, open /invitations, request verification and use the original link in the same session. If delivery is unavailable, stop and ask the operator to check the staging recipient list and delivery configuration. Sign in again and reconnect after verification. Use section 5 for production enrollment. Never change verification flags manually.
 
 ## Receipt and retry checks
 

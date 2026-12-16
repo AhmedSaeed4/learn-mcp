@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { stagingOrigin } from "../src/auth/staging-mail.ts";
+import { productionOrigin, stagingOrigin } from "../src/auth/staging-mail.ts";
 import { readOnlyIdentity } from "./mcp-release-checks.ts";
 
 export const READ_ONLY_SMOKE_SCOPES = "stockroom:read";
@@ -104,8 +104,8 @@ export async function mintReadOnlySmokeToken(input: Login) {
   return {accessToken,identity};
 }
 
-export function privateManagerLogin(input: Login & {fetchFn: SmokeFetch}) {
-  if (input.origin !== stagingOrigin)
+export function privateManagerLogin(input: Login & {fetchFn: SmokeFetch}, mode:"production"|"staging"="staging") {
+  if (input.origin !== (mode==="production"?productionOrigin:stagingOrigin))
     throw new SmokeAuthError("Wrong private target");
   return exchange(input, "openid profile email stockroom:read stockroom:write stockroom:admin");
 }

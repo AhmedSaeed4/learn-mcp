@@ -43,8 +43,8 @@ function workerMode(mode: string | undefined): keyof typeof resources {
 }
 
 export default defineConfig(({ mode }) => {
-  const isolated = mode === "staging-private";
-  const selected = workerMode(isolated ? "staging" : mode);
+  const isolated = mode === "staging-private" || mode === "production-private";
+  const selected = workerMode(isolated ? mode.slice(0,-8) : mode);
   const resource = resources[selected];
   const isLocal = selected === "development" || selected === "test";
   const authOrigin = isLocal
@@ -73,7 +73,7 @@ export default defineConfig(({ mode }) => {
       observability: {
         redactQueryString: true,
         logs: { enabled: !isolated, headSamplingRate: 1, invocationLogs: false },
-        traces: { enabled: selected !== "staging", headSamplingRate: 1 },
+        traces: { enabled: isLocal, headSamplingRate: 1 },
       },
       env: {
         AUTH_DB: bindings.d1({ name: `${resource.worker}-auth`, id: resource.d1 }),
@@ -90,7 +90,7 @@ export default defineConfig(({ mode }) => {
           exportName: "StockroomLifecycleWorkflow",
         }),
         BETTER_AUTH_SECRET: bindings.secret(),
-        ...(selected === "staging" ? { STAGING_MAIL: bindings.secret() } : {}),
+        ...(selected === "staging" ? { STAGING_MAIL: bindings.secret() } : selected === "production" ? { PRODUCTION_MAIL: bindings.secret() } : {}),
         REQUEST_STATE_HMAC_SECRET: bindings.secret(),
         BETTER_AUTH_URL: authOrigin ? bindings.text(authOrigin) : undefined,
       },

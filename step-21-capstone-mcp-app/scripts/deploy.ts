@@ -1,3 +1,7 @@
+import {productionBase,productionReceipt} from "./production-release.ts";
+import {tmpdir} from "node:os";
+import {appendFileSync,mkdtempSync,readFileSync,rmSync} from "node:fs";
+import {productionTarget,stagingTarget,check} from "./staging-guard.ts";
 import {accountReader,installed} from "./staging-guard.ts";
 import { loadAndParseConfig, type ParsedWorkerConfig } from "@cloudflare/config";
 import { resolve } from "node:path";
@@ -53,7 +57,7 @@ export function withBootstrapFile<T>(
   env: NodeJS.ProcessEnv,
   run: (extra: string[]) => T,
 ): T {
-  if (env.STOCKROOM_BOOTSTRAP_RELEASE === "true" || env.BOOTSTRAP_AUTH || env.BOOTSTRAP_HMAC) {
+  if (env.PRODUCTION_MAIL || env.STAGING_MAIL || env.BETTER_AUTH_SECRET || env.REQUEST_STATE_HMAC_SECRET || env.STOCKROOM_BOOTSTRAP_RELEASE === "true" || env.BOOTSTRAP_AUTH || env.BOOTSTRAP_HMAC) {
     throw new Error("Bootstrap disabled until isolated provisioning is established.");
   }
   return run([]);
@@ -106,12 +110,48 @@ if (import.meta.main) {
   const mode = process.argv[2] as "staging" | "production";
   await assertDeployableConfig(mode);
   if (mode === "staging") await installed(accountReader(process.env));
+  else check(await productionBase(process.env)===process.env.PRODUCTION_CHECKED_VERSION);
+  validateReleaseOutput(mode);
+
   const { BOOTSTRAP_AUTH, BOOTSTRAP_HMAC, ...childEnv } = process.env;
-  const result = withBootstrapFile(process.env, (extra) =>
+  const deploy = (env:NodeJS.ProcessEnv) => withBootstrapFile(process.env, (extra) =>
     spawnSync(process.execPath, ["node_modules/cf/bin/cf", ...args, ...extra], {
-      stdio: "inherit",
-      env: childEnv,
+      stdio: "inherit", env,
     }),
   );
-  process.exitCode = result.status ?? 1;
+  if (mode==="staging") {
+    process.exitCode=deploy(childEnv).status ?? 1;
+  } else {
+    const output=process.env.GITHUB_OUTPUT;
+    check(output);
+    const directory=mkdtempSync(resolve(tmpdir(),"step21-deploy-"));
+    const receipt=resolve(directory,"receipt.jsonl");
+    try {
+      const result=deploy({...childEnv,GITHUB_OUTPUT:undefined,
+        WRANGLER_OUTPUT_FILE_DIRECTORY:undefined,WRANGLER_OUTPUT_FILE_PATH:receipt});
+      check(!result.error && result.status===0);
+      const version=productionReceipt(readFileSync(receipt,"utf8"),process.env.PRODUCTION_CHECKED_VERSION);
+      appendFileSync(output,"version="+version+"\n");
+    } finally {
+      rmSync(directory,{recursive:true,force:true});
+    }
+  }
+}
+
+export function validateReleaseOutput(mode:"production"|"staging") {
+  const target=mode==="production"?productionTarget:stagingTarget;
+  const read=(p:string)=>JSON.parse(readFileSync(resolve(".cloudflare/output/v1",p),"utf8"));
+  const ctx=read("config.json").buildContext;
+  const w=read("workers/default/worker.config.json");
+  check(ctx.mode===mode && ctx.isPreview===false && w.name===target.worker &&
+    w.workersDev===true && w.previewUrls===false && !w.domains?.length && !w.routes?.length &&
+    w.env.AUTH_DB.id===target.d1 && w.env.HYPERDRIVE.id===target.hd &&
+    w.env.BETTER_AUTH_URL.value===target.origin && w.env.QUEUE_NAME_PREFIX.value===target.worker &&
+    target.runtimeKeys.every(k=>w.env[k].type==="secret") && w.triggers.length===2 &&
+    w.env.CSV_IMPORTS_QUEUE.name===target.worker+"-csv-imports" &&
+    w.env.STOCKROOM_WORKFLOW.worker===target.worker && w.env.STOCKROOM_WORKFLOW.name===target.worker+"-lifecycle" &&
+    w.env.USER_STATE.worker===target.worker && w.observability.traces.enabled===false &&
+    w.triggers.every((trigger:{type:string;name:string},i:number)=>trigger.type==="queue" &&
+      trigger.name===target.worker+"-csv-imports"+(i?"-dlq":"")) &&
+    w.triggers[0].deadLetterQueue===w.triggers[1].name);
 }

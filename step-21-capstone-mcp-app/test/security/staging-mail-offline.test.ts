@@ -7,12 +7,12 @@ import {env} from "cloudflare:workers";
 import {createExecutionContext} from "cloudflare:test";
 import {it,expect,vi,afterEach} from "vitest";
 import {worker} from "../../src/index";
-import {stagingOrigin as origin} from "../../src/auth/staging-mail";
+import {productionOrigin,stagingOrigin as origin} from "../../src/auth/staging-mail";
 
 afterEach(()=>vi.unstubAllGlobals());
 
-it("uses the actual signed link for the logged-in mailbox, limits resend and verifies through Better Auth",async()=>{
-  let email="manager@example.org";
+it.each([origin,productionOrigin])("on %s uses the actual signed link for the logged-in mailbox, limits resend and verifies through Better Auth",async(origin)=>{
+  let email=origin===productionOrigin?"production@example.org":"manager@example.org";
   let link="";
   const provider=vi.fn(async (url:string,init:RequestInit)=>{
     if(url!=="https://api.brevo.com/v3/smtp/email") throw Error("Unexpected endpoint");
@@ -23,8 +23,8 @@ it("uses the actual signed link for the logged-in mailbox, limits resend and ver
     return Response.json({messageId:"<test@relay.example.org>"},{status:201});
   });
   vi.stubGlobal("fetch",provider);
-  const bindings={...env,BETTER_AUTH_URL:origin,QUEUE_NAME_PREFIX:"learn-mcp-step-21-staging",
-    STAGING_MAIL:JSON.stringify({sender:"mail@example.org",recipients:[email,"reader@example.org"],apiKey:"xkeysib-"+"z".repeat(25)})};
+  const bindings={...env,BETTER_AUTH_URL:origin,QUEUE_NAME_PREFIX:new URL(origin).hostname.split(".")[0],
+    [origin===productionOrigin?"PRODUCTION_MAIL":"STAGING_MAIL"]:JSON.stringify({sender:"mail@example.org",recipients:[email,"reader@example.org"],apiKey:"xkeysib-"+"z".repeat(25)})};
   let cookie="";
   const call=(path:string,body?:unknown)=>worker.fetch!(
     new Request(origin+"/api/auth/"+path,{method:body?"POST":"GET",
@@ -49,6 +49,10 @@ it("uses the actual signed link for the logged-in mailbox, limits resend and ver
   expect(verification.status).toBe(302);
   expect(new URL(verification.headers.get("location")!,origin).href).toBe(origin+"/invitations");
   expect(await (await call("get-session")).json()).toMatchObject({user:{email,emailVerified:true}});
+  if(origin===productionOrigin) {
+    expect(link.startsWith(productionOrigin+"/api/auth/verify-email?")).toBe(true);
+    return;
+  }
   const paths:string[]=[];
   const transport=async(url:string | URL | Request,init?:RequestInit)=>{
     paths.push(new URL(String(url)).pathname);

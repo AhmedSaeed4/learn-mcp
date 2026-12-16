@@ -1,13 +1,13 @@
 // Only loaded by the operator's transient local Vite process.
 export default {
-  async fetch(request:Request,env:{TARGET:Fetcher}) {
+  async fetch(request:Request,env:{TARGET:Fetcher;ORIGIN?:string}) {
     if (request.method!=="POST" || request.headers.has("Origin") ||
         new URL(request.url).pathname!=="/relay") return new Response(null,{status:403});
     const {url,headers,body,method}=await request.json<{
       url:string;headers:Record<string,string>;body?:string;method:string;
     }>();
     const dest=new URL(url);
-    if(dest.origin!=="https://learn-mcp-step-21-staging.foodninja2069.workers.dev" ||
+    if(dest.origin!==(env.ORIGIN??"https://learn-mcp-step-21-staging.foodninja2069.workers.dev") ||
       !(dest.pathname.startsWith("/api/auth/") || ["/mcp","/health","/invitations","/invitations/accept"].includes(dest.pathname)))
       return new Response(null,{status:403});
     try {

@@ -1,4 +1,5 @@
-import { afterEach, expect, it, vi } from "vitest";
+import {productionReceipt,verifyProductionVersion} from "../scripts/production-release.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   assertDeployableConfig,
@@ -551,4 +552,33 @@ it("survives delayed production approval past staging expiry by minting a fresh 
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe("production deployment receipt",()=>{
+  const previous=crypto.randomUUID(), uploaded=crypto.randomUUID();
+  const record={type:"deploy",version:1,worker_name:"learn-mcp-step-21",worker_name_overridden:false,version_id:uploaded};
+  const line=JSON.stringify(record)+"\n";
+  const env={PRODUCTION_CHECKED_VERSION:previous,PRODUCTION_DEPLOYED_VERSION:uploaded};
+
+  it("matches the active production version to the successful CLI upload",()=>{
+    const version=productionReceipt(line,previous);
+    expect(version).toBe(uploaded);
+    verifyProductionVersion({...env,PRODUCTION_DEPLOYED_VERSION:version},uploaded);
+  });
+  it("rejects a concurrent deployment even when it changed the active version",()=>{
+    expect(()=>verifyProductionVersion(env,crypto.randomUUID())).toThrow();
+  });
+  it("rejects missing, ambiguous, malformed or wrong-target deployment receipts",()=>{
+    for(const raw of ["",line+line,"{",JSON.stringify({...record,version_id:undefined}),
+      JSON.stringify({...record,version_id:"bad"}),JSON.stringify({...record,worker_name:"learn-mcp-step-21-staging"}),
+      JSON.stringify({...record,worker_name_overridden:true}),JSON.stringify({...record,type:"version-upload"})])
+      expect(()=>productionReceipt(raw,previous)).toThrow();
+    expect(()=>verifyProductionVersion({PRODUCTION_CHECKED_VERSION:previous},uploaded)).toThrow();
+    expect(()=>verifyProductionVersion({PRODUCTION_DEPLOYED_VERSION:uploaded},uploaded)).toThrow();
+  });
+  it("rejects an unchanged production version at capture and postflight",()=>{
+    expect(()=>productionReceipt(line,uploaded)).toThrow();
+    expect(()=>verifyProductionVersion(env,previous)).toThrow();
+    expect(()=>verifyProductionVersion({...env,PRODUCTION_CHECKED_VERSION:uploaded},uploaded)).toThrow();
+  });
 });
