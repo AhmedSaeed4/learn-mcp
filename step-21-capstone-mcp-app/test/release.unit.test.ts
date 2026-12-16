@@ -64,11 +64,14 @@ it("checks the canonical README and excludes evidence-only changes from deployme
   const text=read("README.md","utf8").replaceAll("\r\n","\n");
   const hash=(value:string)=>createHash("sha256").update(value.replaceAll("\r\n","\n")).digest("hex");
   const original="3923948ffd0962ac899ac2488a9bd4e07558d1d0f2ef81465cd8e65e4d55ca25";
-  expect(ci).toContain(original.toUpperCase());
+  const semester="d011379a57dd79fff6349000b187bd6cc70e77e3f70d57a5151fa28965881bc7";
+  const approved=[original,semester];
+  for(const digest of approved) expect(ci).toContain(digest.toUpperCase());
+  expect(ci).toContain('if [[ "$ACTUAL" != "$ORIGINAL" && "$ACTUAL" != "$SEMESTER" ]]; then');
   expect(ci).toContain("sed 's/\\r$//'");
-  expect(hash(text)).toBe(original);
-  expect(hash(text.replaceAll("\n","\r\n"))).toBe(original);
-  expect(hash(text+"edit")).not.toBe(original);
+  expect(approved).toContain(hash(text));
+  expect(hash(text.replaceAll("\n","\r\n"))).toBe(hash(text));
+  expect(approved).not.toContain(hash(text+"edit"));
   const evidence=new RegExp(ci.match(/grep -vE '([^']+)'/)![1]!);
   for(const path of ["NOTES.md","claude.png","chatgpt.png","evals/prompts.json","screenshots/mobile.png"])
     expect(evidence.test("step-21-capstone-mcp-app/"+path)).toBe(true);
