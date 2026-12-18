@@ -12,6 +12,20 @@ The Worker authenticates each MCP request, rechecks live company membership in D
 
 Run `node scripts/check-architecture.mjs` (or `npm run check:architecture`) with step dependencies installed. It reports a rule, file, and source line.
 
+## A2 proposal for owner review — anonymous password computation
+
+A login and its unknown-account dummy check precede verified company selection. Do not invent a tenant or derive a name from an email. All tenant state still goes through getUserStateStub and the tenant naming helper. This proposal adds no runtime code, tenant identity, business data, stored credential or persisted tenant state.
+
+**Private boundary.** Only the proposed src/auth/password-rpc.ts module may construct these stubs. Its private routePassword function resolves both literal keys password-v1-0 and password-v1-1 directly on the request's env.PASSWORD_KDF inside a guarded operation. No eager lookup at auth construction. The only export is passwordHooks, wired directly into Better Auth's emailAndPassword.password in createAuth. Its request-local wrapper may validate input, stored format and RPC results, reject before admission and impose a caller deadline. It receives only operation results. Stub references, aliases, dynamic keys, caller slots, arbitrary forwarding and raw returns are forbidden.
+
+**Selection and admission.** Probe both lanes in parallel without credentials. Reject missing, failed or malformed probes, expired work and two busy lanes. Prefer the sole idle lane. Use independent randomness only for an idle tie. Dispatch at most one credential-bearing operation. A snapshot cannot reserve a lane. The selected object must recheck capacity and expiry atomically before starting work, refusing races without retry. No application queue, fallback or second dispatch. A stalled probe must not cause late dispatch after expiry. Keep all admission bookkeeping bounded and free of credentials.
+
+**Deadline.** The parser example in test/architecture-password.mjs allows one outstanding operation per hook instance, zero application waiters and a 1500 ms caller budget. The rejecting timer is cleared on exit. Caller timeout does not cancel RPC or native work. Release a local slot on actual settlement only. The object must retain its own busy state until underlying work ends even if the caller disconnects. Discard stale results. These are review targets, not measured guarantees.
+
+**Evidence still required.** The checker constrains AST sites and tokens for the private route, factory wiring and single dispatch. It rejects direct aliases, loops and common queue or fallback forms. Wrapper bodies remain reviewable. Syntax cannot establish arbitrary data flow, dynamic access, actual namespace ownership, clock behavior or bounded resource use. Test missing and throwing bindings with unrelated auth routes, generic 401/503 responses, idle preference, races, overload, serialized stale arrivals, stalled work, rejection and timer cleanup, late completion without early release, no retry and recovery. Verify native hash compatibility, no unintended KV or SQLite writes, no credential logs and unchanged tenant isolation in the runtime.
+
+Offline CI runs node test/architecture-password.mjs separately from node scripts/check-architecture.mjs. The fixtures are parser inputs only. Owner acceptance and independent review are pending. Land an accepted rule separately before any governed implementation. A project owner's local decision cannot change upstream bootcamp requirements or establish grading acceptance.
+
 ## Retained security boundary (`UserState` Durable Object)
 
 `src/durable-objects/user-state.ts` is retained from the earlier draft-order implementation strictly as a per-user security and rate-limiting primitive:

@@ -82,6 +82,8 @@ jobs:
           fi
       - name: Architecture boundaries (A1-A5)
         run: node scripts/check-architecture.mjs
+      - name: Test A2 password routing policy offline
+        run: node test/architecture-password.mjs
       - name: Validate 25-prompt eval suite and tool catalogue
         run: npm run evals:validate
       - name: Build widgets and run TypeScript 7 checks
