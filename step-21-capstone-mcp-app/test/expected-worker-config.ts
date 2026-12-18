@@ -27,6 +27,7 @@ function expectedWorker(
       },
       QUEUE_NAME_PREFIX: { type: "text" },
       CSV_IMPORTS_QUEUE: { type: "queue", name: `${name}-csv-imports` },
+      PASSWORD_KDF: {type:"durable-object",worker:name,exportName:"PasswordKdf"},
       USER_STATE: {
         type: "durable-object",
         worker: name,
@@ -43,6 +44,7 @@ function expectedWorker(
       REQUEST_STATE_HMAC_SECRET: { type: "secret" },
     },
     workerExports: {
+      PasswordKdf: { type: "durable-object", storage: "sqlite" },
       UserState: { type: "durable-object", storage: "sqlite" },
       StockroomLifecycleWorkflow: { type: "workflow", name: `${name}-lifecycle` },
     },

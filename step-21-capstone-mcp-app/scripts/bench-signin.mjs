@@ -33,7 +33,7 @@ const mf=new Miniflare({
   manifest:{mainModule:"bench.js",modules:Object.fromEntries([
     {type:"ESModule",path:resolve(root,"bench.js"),contents:`
       import app from "./index.js";
-      export {UserState} from "./index.js";
+      export {UserState,PasswordKdf} from "./index.js";
       import {verifyPassword} from "./password.js";
       export default {async fetch(req,env,ctx){
         const path=new URL(req.url).pathname;
@@ -51,9 +51,9 @@ const mf=new Miniflare({
     ...["index.js",...readdirSync(resolve(root,"assets")).filter(f=>f.endsWith(".js")).map(f=>"assets/"+f)]
       .map(file=>({type:"ESModule",path:resolve(root,file)})),
   ].map(m=>[m.path.slice(root.length+1).replaceAll("\\","/"),{type:"esm",contents:m.contents??read(m.path)}]))},
-  env:{AUTH_DB:{type:"d1",name:"auth"},USER_STATE:{type:"durable-object",worker:"auth",exportName:"UserState"},...Object.fromEntries(Object.entries({BETTER_AUTH_URL:origin,BETTER_AUTH_SECRET:randomUUID()+randomUUID(),
+  env:{PASSWORD_KDF:{type:"durable-object",worker:"auth",exportName:"PasswordKdf"},AUTH_DB:{type:"d1",name:"auth"},USER_STATE:{type:"durable-object",worker:"auth",exportName:"UserState"},...Object.fromEntries(Object.entries({BETTER_AUTH_URL:origin,BETTER_AUTH_SECRET:randomUUID()+randomUUID(),
     REQUEST_STATE_HMAC_SECRET:randomUUID()+randomUUID(),QUEUE_NAME_PREFIX:"learn-mcp-step-21-staging",
-    STAGING_MAIL:JSON.stringify({sender:"mail@example.org",recipients:[email,"reader@example.org"],apiKey:"xkeysib-"+randomUUID()})}).map(([name,value])=>[name,{type:"text",value}]))},exports:{UserState:{type:"durable-object",storage:"sqlite"}}},
+    STAGING_MAIL:JSON.stringify({sender:"mail@example.org",recipients:[email,"reader@example.org"],apiKey:"xkeysib-"+randomUUID()})}).map(([name,value])=>[name,{type:"text",value}]))},exports:{PasswordKdf:{type:"durable-object",storage:"sqlite"},UserState:{type:"durable-object",storage:"sqlite"}}},
   dev:{outboundService:{type:"fetcher",handler:async req=>{
     check(req.url==="https://api.brevo.com/v3/smtp/email");
     link=(await req.json()).textContent.split("\n").at(-1);

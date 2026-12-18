@@ -97,17 +97,21 @@ type Login = {
 
 export async function mintReadOnlySmokeToken(input: Login) {
   // Better Auth adds a second UserInfo audience for openid. Both smoke environments need only MCP.
-  const accessToken = await exchange(input, READ_ONLY_SMOKE_SCOPES);
+  const {accessToken} = await exchange(input, READ_ONLY_SMOKE_SCOPES);
   const identity = readOnlyIdentity(accessToken, new URL("/mcp",input.origin).href);
   if (!identity || (input.organizationId && identity.organizationId !== input.organizationId))
     throw new SmokeAuthError("Minted smoke token did not satisfy read-only audience and scope requirements.");
   return {accessToken,identity};
 }
 
-export function privateManagerLogin(input: Login & {fetchFn: SmokeFetch}, mode:"production"|"staging"="staging") {
+export function privateManagerSession(input: Login & {fetchFn: SmokeFetch}, mode:"production"|"staging"="staging") {
   if (input.origin !== (mode==="production"?productionOrigin:stagingOrigin))
     throw new SmokeAuthError("Wrong private target");
   return exchange(input, "openid profile email stockroom:read stockroom:write stockroom:admin");
+}
+
+export async function privateManagerLogin(...args: Parameters<typeof privateManagerSession>) {
+  return (await privateManagerSession(...args)).accessToken;
 }
 
 async function exchange(input: Login, scopes: string) {
@@ -303,5 +307,5 @@ async function exchange(input: Login, scopes: string) {
   } catch {
     throw new SmokeAuthError("Token does not match OAuth session, audience or requested scopes.");
   }
-  return accessToken;
+  return {accessToken,identity:{userId:verified.id,organizationId:verified.org}};
 }

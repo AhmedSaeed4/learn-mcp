@@ -560,3 +560,66 @@ describe("Step 21 Prompt 6 export safety, async telemetry redaction, and eval su
     expect(tools.has("get_workflow_status")).toBe(true);
   });
 });
+
+import {passwordHooks as hooksForTest} from "../../src/auth/password-rpc.ts";
+import {vi as rpcClock} from "vitest";
+
+function fakePool(a:unknown,b:unknown){
+  return {...({} as Env),PASSWORD_KDF:{getByName:(name:string)=>name==="password-v1-0"?a:b} as unknown as Env["PASSWORD_KDF"]};
+}
+const fakeHash="a".repeat(32)+":"+"b".repeat(128);
+it("prefers idle lanes and refuses malformed responses and failed probes without retry",async()=>{
+  const first={available:async()=>false,derive:rpcClock.fn()};
+  const second={available:async()=>true,derive:rpcClock.fn(async()=>fakeHash),matches:async()=>"true"};
+  const op=hooksForTest(fakePool(first,second));
+  expect(await op.hash("synthetic")).toBe(fakeHash);
+  await expect(op.verify({hash:fakeHash,password:"synthetic"})).rejects.toMatchObject({status:"SERVICE_UNAVAILABLE"});
+  for(const available of [async()=>null,async()=>{throw Error("probe")}]){
+    await expect(hooksForTest(fakePool({available},second)).hash("synthetic")).rejects.toThrow();
+  }
+  for(const result of [false,null,"bad",{},42]){
+    const lane={available:async()=>true,derive:rpcClock.fn(async()=>result)};
+    await expect(hooksForTest(fakePool(first,lane)).hash("synthetic")).rejects.toThrow();
+    expect(lane.derive).toHaveBeenCalledOnce();
+  }
+  expect(first.derive).not.toHaveBeenCalled();
+  expect(second.derive).toHaveBeenCalledOnce();
+});
+it.each(["probe","work"])("does not free capacity or retry after %s deadline",async phase=>{
+  rpcClock.useFakeTimers();
+  try{
+    let release!:()=>void;
+    const wait=new Promise<void>(resolve=>{release=resolve});
+    const derive=rpcClock.fn(async()=>{if(phase==="work")await wait;return fakeHash});
+    const lane={available:async()=>{if(phase==="probe")await wait;return true},derive};
+    const op=hooksForTest(fakePool(lane,{available:async()=>false}));
+    const rejected=expect(op.hash("synthetic")).rejects.toMatchObject({status:"SERVICE_UNAVAILABLE"});
+    await rpcClock.advanceTimersByTimeAsync(1501);
+    await rejected;
+    await expect(op.hash("synthetic")).rejects.toThrow();
+    release();
+    await rpcClock.advanceTimersByTimeAsync(1);
+    expect(derive).toHaveBeenCalledTimes(phase==="probe"?0:1);
+    expect(await op.hash("synthetic")).toBe(fakeHash);
+    expect(rpcClock.getTimerCount()).toBe(0);
+  }finally{rpcClock.useRealTimers()}
+});
+it("separate simultaneous factories racing for the sole free lane dispatch once each and never retry",async()=>{
+  let busy=false,release!:()=>void;
+  const wait=new Promise<void>(resolve=>{release=resolve});
+  const derive=rpcClock.fn(async()=>{
+    if(busy)return null;
+    busy=true;await wait;busy=false;return fakeHash;
+  });
+  const other={available:async()=>false,derive:rpcClock.fn()};
+  const pool=fakePool({available:async()=>!busy,derive},other);
+  const active=hooksForTest(pool).hash("synthetic");
+  const lost=hooksForTest(pool).hash("synthetic");
+  await expect(lost).rejects.toThrow();
+  await expect(hooksForTest(pool).hash("synthetic")).rejects.toThrow();
+  expect(derive).toHaveBeenCalledTimes(2);
+  release();
+  expect(await active).toBe(fakeHash);
+  expect(await hooksForTest(pool).hash("synthetic")).toBe(fakeHash);
+  expect(other.derive).not.toHaveBeenCalled();
+});

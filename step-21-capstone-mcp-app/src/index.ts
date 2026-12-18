@@ -48,6 +48,7 @@ import { SERVICE_NAME, mcpHandler } from "./server";
 import { resolveTenantContext } from "./tenant/context";
 import type { TenantContext } from "./tenant/helpers";
 
+export { PasswordKdf } from "./durable-objects/password-kdf";
 export { UserState } from "./durable-objects/user-state";
 export { StockroomLifecycleWorkflow } from "./workflows/stockroom";
 export { mcpHandler };

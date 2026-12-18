@@ -53,13 +53,17 @@ export default defineConfig(({ mode }) => {
 
   const { csvImports, csvImportsDlq } = queueNames(resource.worker);
   const workflowName = `${resource.worker}-lifecycle`;
+  // cf computes the additive SQLite migration from these exports in both modes.
+  const objects = {
+    UserState: exports.durableObject({ storage: "sqlite" }),
+    PasswordKdf: exports.durableObject({ storage: "sqlite" }),
+  };
   const inventoryWorker = defineWorker({
     name: resource.worker,
     entrypoint,
     compatibilityDate: "2026-12-14",
     exports: {
-      // Retained strictly for single-use confirmation nonces (jti) and per-user rate limits.
-      UserState: exports.durableObject({ storage: "sqlite" }),
+      ...objects,
       StockroomLifecycleWorkflow: exports.workflow({ name: workflowName }),
     },
   });
@@ -67,7 +71,7 @@ export default defineConfig(({ mode }) => {
   return {
     worker: {
       ...inventoryWorker,
-      ...(isolated ? {exports:{UserState: exports.durableObject({storage:"sqlite"})}} : {}),
+      ...(isolated ? {exports:objects} : {}),
       workersDev: !isLocal && !isolated,
       previewUrls: false,
       observability: {
@@ -80,6 +84,10 @@ export default defineConfig(({ mode }) => {
         HYPERDRIVE: bindings.hyperdrive({ id: resource.hyperdrive }),
         QUEUE_NAME_PREFIX: bindings.text<string>(resource.worker),
         CSV_IMPORTS_QUEUE: isolated ? undefined : bindings.queue({ name: csvImports }),
+        PASSWORD_KDF: bindings.durableObject<typeof inventoryWorker, "PasswordKdf">({
+          worker: inventoryWorker,
+          exportName: "PasswordKdf",
+        }),
         USER_STATE: bindings.durableObject<typeof inventoryWorker, "UserState">({
           worker: inventoryWorker,
           exportName: "UserState",

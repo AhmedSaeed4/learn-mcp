@@ -167,11 +167,15 @@ jobs:
           STOCKROOM_SMOKE_PASSWORD: ${{ secrets.STOCKROOM_SMOKE_PASSWORD }}
         run: npm run smoke -- staging --check-config
       - name: Require provisioned staging Worker and runtime bindings
+        id: base
         env:
+          STAGING_ZONE_IDS: ${{ vars.STAGING_ZONE_IDS }}
+          STAGING_LEGACY_VERSION: ${{ vars.STAGING_LEGACY_VERSION }}
+          STAGING_LEGACY_USER_ID: ${{ vars.STAGING_LEGACY_USER_ID }}
           STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: node scripts/staging-guard.ts
+        run: node scripts/production-release.ts staging
       - name: Apply D1 auth migrations to learn-mcp-step-21-staging-auth
         env:
           STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
@@ -183,7 +187,12 @@ jobs:
           OWNER_DATABASE_URL: ${{ secrets.STAGING_OWNER_DATABASE_URL }}
         run: npm run db:migrate -- --staging --confirm-endpoint ep-rapid-lab-avry6l1h.c-11.us-east-1.aws.neon.tech
       - name: Build and deploy staging Worker (learn-mcp-step-21-staging)
+        id: staging_deploy
         env:
+          STAGING_ZONE_IDS: ${{ vars.STAGING_ZONE_IDS }}
+          STAGING_LEGACY_VERSION: ${{ vars.STAGING_LEGACY_VERSION }}
+          STAGING_LEGACY_USER_ID: ${{ vars.STAGING_LEGACY_USER_ID }}
+          RELEASE_BASE: ${{ steps.base.outputs.snapshot }}
           STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -191,6 +200,17 @@ jobs:
         run: |
           npm run build:staging
           npm run deploy:staging
+      - name: Verify staging version and namespaces before smoke
+        id: public_state
+        env:
+          RELEASE_BASE: ${{ steps.base.outputs.snapshot }}
+          RELEASE_VERSION: ${{ steps.staging_deploy.outputs.version }}
+          RELEASE_PHASE: before-smoke
+          STAGING_ZONE_IDS: ${{ vars.STAGING_ZONE_IDS }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/production-release.ts staging-postflight
       - name: Mint fresh read-only token and verify staging /mcp
         env:
           STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
@@ -199,6 +219,17 @@ jobs:
           STOCKROOM_SMOKE_EMAIL: ${{ secrets.STOCKROOM_SMOKE_EMAIL }}
           STOCKROOM_SMOKE_PASSWORD: ${{ secrets.STOCKROOM_SMOKE_PASSWORD }}
         run: npm run smoke -- staging
+      - name: Verify staging version and namespaces after smoke
+        env:
+          RELEASE_BASE: ${{ steps.base.outputs.snapshot }}
+          RELEASE_VERSION: ${{ steps.staging_deploy.outputs.version }}
+          RELEASE_PHASE: after-smoke
+          RELEASE_PUBLIC: ${{ steps.public_state.outputs.snapshot }}
+          STAGING_ZONE_IDS: ${{ vars.STAGING_ZONE_IDS }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/production-release.ts staging-postflight
 
   production:
     name: Manual approval gate, migrate, deploy, and smoke-check production
@@ -290,6 +321,7 @@ jobs:
           PRODUCTION_ZONE_IDS: ${{ vars.PRODUCTION_ZONE_IDS }}
           PRODUCTION_CHECKED_VERSION: ${{ steps.base.outputs.version }}
           GH_TOKEN: ${{ github.token }}
+          RELEASE_BASE: ${{ steps.base.outputs.snapshot }}
           STOCKROOM_RELEASE_MODE: production
           STOCKROOM_APPROVED_SHA: ${{ github.sha }}
         run: |
@@ -297,15 +329,19 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           unset GH_TOKEN
           npm run deploy:production
-      - name: Verify production routes, active version and queue consumers
+      - name: Verify production version and namespaces before smoke
+        id: public_state
         env:
+          RELEASE_BASE: ${{ steps.base.outputs.snapshot }}
+          RELEASE_VERSION: ${{ steps.production_deploy.outputs.version }}
+          RELEASE_PHASE: before-smoke
           PRODUCTION_BASE_STATE: public
-          PRODUCTION_DEPLOYED_VERSION: ${{ steps.production_deploy.outputs.version }}
           PRODUCTION_CHECKED_VERSION: ${{ steps.base.outputs.version }}
+          PRODUCTION_DEPLOYED_VERSION: ${{ steps.production_deploy.outputs.version }}
           PRODUCTION_ZONE_IDS: ${{ vars.PRODUCTION_ZONE_IDS }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: node scripts/production-release.ts postflight
       - name: Mint fresh post-approval read-only token and verify production /mcp
         env:
@@ -315,3 +351,17 @@ jobs:
           STOCKROOM_SMOKE_EMAIL: ${{ secrets.STOCKROOM_SMOKE_EMAIL }}
           STOCKROOM_SMOKE_PASSWORD: ${{ secrets.STOCKROOM_SMOKE_PASSWORD }}
         run: npm run smoke -- production
+      - name: Verify production version and namespaces after smoke
+        env:
+          RELEASE_BASE: ${{ steps.base.outputs.snapshot }}
+          RELEASE_VERSION: ${{ steps.production_deploy.outputs.version }}
+          RELEASE_PHASE: after-smoke
+          RELEASE_PUBLIC: ${{ steps.public_state.outputs.snapshot }}
+          PRODUCTION_BASE_STATE: public
+          PRODUCTION_CHECKED_VERSION: ${{ steps.base.outputs.version }}
+          PRODUCTION_DEPLOYED_VERSION: ${{ steps.production_deploy.outputs.version }}
+          PRODUCTION_ZONE_IDS: ${{ vars.PRODUCTION_ZONE_IDS }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          STOCKROOM_WORKERS_DEV_SUBDOMAIN: ${{ vars.STOCKROOM_WORKERS_DEV_SUBDOMAIN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node scripts/production-release.ts postflight

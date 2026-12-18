@@ -1,3 +1,8 @@
+import {readFileSync} from "node:fs";
+import {parse as parseYaml} from "yaml";
+import {deploymentReceipt} from "../scripts/production-release.ts";
+import {continuity} from "../scripts/staging-guard.ts";
+import {denied,upgrade} from "../scripts/upgrade-private.ts";
 import {productionBase} from "../scripts/production-release.ts";
 import {productionTarget as prod,stagingTarget,type Target} from "../scripts/staging-guard.ts";
 import {onboard,withOperatorRelay} from "../scripts/staging-onboard.ts";
@@ -22,6 +27,7 @@ function inventory(present=false,target:Target=stagingTarget) {
   const {worker,d1,hd,runtimeKeys,endpoint}=target;
   const script="/workers/scripts/"+worker;
   const data:Record<string,any>={
+    "/workers/durable_objects/namespaces":["UserState","PasswordKdf"].map((cls,i)=>({id:String(i+1).repeat(32),class:cls,script:worker,use_sqlite:true})),
     "/workers/subdomain":{subdomain:"foodninja2069"},
     ["/d1/database/"+d1]:{uuid:d1,name:worker+"-auth"},
     ["/hyperdrive/configs/"+hd]:{id:hd,origin:{host:endpoint,user:"stockroom_app",database:"neondb",port:5432,scheme:"postgres"},caching:{disabled:true}},
@@ -33,8 +39,13 @@ function inventory(present=false,target:Target=stagingTarget) {
     [script+"/schedules"]:{schedules:[]},
     [script+"/settings"]:{bindings:[{name:"AUTH_DB",type:"d1",database_id:d1},{name:"HYPERDRIVE",type:"hyperdrive",id:hd},
       {type:"plain_text",name:"QUEUE_NAME_PREFIX",text:worker},{type:"plain_text",name:"BETTER_AUTH_URL",text:target.origin},
+      {name:"USER_STATE",type:"durable_object_namespace",class_name:"UserState"},
+      {name:"PASSWORD_KDF",type:"durable_object_namespace",class_name:"PasswordKdf"},
       ...runtimeKeys.map(name=>({type:"secret_text",name}))]},
   };
+  const id=data[script+"/deployments"].deployments[0].versions[0].version_id;
+  data[script+"/versions/"+id]={id,resources:{bindings:data[script+"/settings"].bindings.map((b:any)=>
+    b.type==="durable_object_namespace"?{...b,namespace_id:b.class_name==="UserState"?"1".repeat(32):"2".repeat(32)}:{...b})}};
   return {data,get:async(path:string)=>data[path]};
 }
 
@@ -82,7 +93,7 @@ it("loads private and operator configuration without enabling public traffic",as
   await privateConfig();
   const w=await loadWorkerConfigProjection("staging-private");
   expect(w.queueConsumers).toEqual([]);
-  expect(Object.keys(w.workerExports)).toEqual(["UserState"]);
+  expect(Object.keys(w.workerExports)).toEqual(["UserState","PasswordKdf"]);
   const {config}=await loadAndParseConfig(resolve("operator/cloudflare.config.ts"),{mode:"development",isPreview:false});
   expect(config.worker?.env?.TARGET).toMatchObject({worker,dev:{remote:true}});
   const parsed=await loadAndParseConfig(resolve("cloudflare.config.ts"),{mode:"staging-private",isPreview:false});
@@ -228,7 +239,8 @@ function onboardingFixture(fault="",target:Target=stagingTarget) {
     const {name}=body().params;
     tools.push(name);
     const result=(data:object)=>reply({id:1,result:{structuredContent:{organizationId:org,...data}}});
-    if(name==="who_am_i") return result({organizationName:target.mode==="production"?"Step 21 Production Smoke":"Step 21 Synthetic Smoke",email:account,
+    if(name==="who_am_i") return result({userId:fault==="missing-id"?undefined:fault==="wrong-id"?"other":fault==="swap"?org:account,
+      organizationId:fault==="swap"?account:fault==="missing-org"?undefined:fault==="wrong-org"?"other":org,organizationName:target.mode==="production"?"Step 21 Production Smoke":"Step 21 Synthetic Smoke",email:account,
       role:manager || fault==="admin"?"admin":"member"});
     if(name==="list_my_warehouses") return result({effectiveRole:fault==="role"?"supervisor":"staff",
       warehouses:[{code:warehouse,active:true,accessKind:"permanent",canWrite:fault==="write"}]});
@@ -320,7 +332,12 @@ it("requires exact production version or a public Worker with exclusive consumer
     data["/queues/"+q.queue_id+"/consumers"]=[{type:"worker",script_name:prod.worker}];
   }
   expect(await productionBase(live,read)).toBe(version);
-  data["/queues/"+data["/queues"][0].queue_id+"/consumers"][0].script_name=worker;
+  const list=data["/queues/"+data["/queues"][0].queue_id+"/consumers"];
+  for(const key of ["service","script"]){
+    list[0]={type:"worker",[key]:prod.worker};
+    expect(await productionBase(live,read)).toBe(version);
+  }
+  list[0].script_name=worker;
   await expect(productionBase(live,read)).rejects.toThrow();
 });
 it("never sends staging links or a wrong recipient through production",async()=>{
@@ -335,7 +352,7 @@ it("never sends staging links or a wrong recipient through production",async()=>
   expect(post).toHaveBeenCalledOnce();
 });
 
-it.each(["","unverified","org","scope","admin","role","write"])("gates private promotion on read-only production OAuth (%s)",async fault=>{
+it.each(["","missing-id","wrong-id","swap","missing-org","wrong-org","unverified","org","scope","admin","role","write"])("gates private promotion on read-only production OAuth (%s)",async fault=>{
   const {inputs,send,tools}=onboardingFixture(fault,prod);
   const result=onboard("check",inputs,send,prod);
   if(fault) await expect(result).rejects.toThrow();
@@ -344,4 +361,140 @@ it.each(["","unverified","org","scope","admin","role","write"])("gates private p
     expect(tools).toEqual(["who_am_i","list_my_warehouses"]);
   }
   await expect(onboard("check",{...inputs,STOCKROOM_SMOKE_WAREHOUSE:"WH-SMOKE"},send,prod)).rejects.toThrow();
+});
+
+it("allows inspection of the previous private version but blocks promotion until both classes are local",async()=>{
+  const {data,get}=inventory(true,prod);
+  const settings=data["/workers/scripts/"+prod.worker+"/settings"];
+  const [binding]=settings.bindings.splice(settings.bindings.findIndex((b:{name:string})=>b.name==="PASSWORD_KDF"),1);
+  const rows=data["/workers/durable_objects/namespaces"];
+  const removed=rows.pop();
+  const legacy={version:data["/workers/scripts/"+prod.worker+"/deployments"].deployments[0].versions[0].version_id,user:rows[0].id};
+  const metadata=data["/workers/scripts/"+prod.worker+"/versions/"+legacy.version].resources.bindings;
+  const [entry]=metadata.splice(metadata.findIndex((b:any)=>b.name==="PASSWORD_KDF"),1);
+  await inspect(get,"private","none",prod,legacy);
+  metadata.push(entry);
+  rows.push(removed);
+  await expect(inspect(get,"private","none",prod)).rejects.toThrow();
+  settings.bindings.push({...binding,script_name:worker});
+  await expect(installed(get,prod)).rejects.toThrow();
+  settings.bindings.pop();
+  settings.bindings.push(binding);
+  await installed(get,prod);
+});
+it("rejects private builds that lose UserState or substitute another KDF namespace",async()=>{
+  vi.stubEnv("STOCKROOM_WORKERS_DEV_SUBDOMAIN","foodninja2069");
+  const ctx={buildContext:{mode:"production-private",isPreview:false}};
+  const {config:{worker:w}}=await loadAndParseConfig(resolve("cloudflare.config.ts"),ctx.buildContext);
+  for(const key of ["USER_STATE","PASSWORD_KDF"]){
+    const changed={...w,env:{...w?.env,[key]:{...w?.env?.[key],worker}}};
+    expect(()=>validateOutput(ctx,changed,prod)).toThrow();
+  }
+});
+
+it.each(["staging","production"])("captures %s before migration and brackets authenticated smoke without API credentials",mode=>{
+  const steps=parseYaml(readFileSync("../.github/workflows/step-21-ci.yml","utf8")).jobs[mode].steps;
+  const index=(id:string)=>steps.findIndex((s:any)=>s.id===id);
+  const deploy=index(mode+"_deploy"),base=index("base"),post=index("public_state");
+  const migration=steps.findIndex((s:any)=>s.run?.includes("d1 migrations apply"));
+  expect(base).toBeGreaterThan(0);
+  expect(migration).toBeGreaterThan(base);
+  expect(deploy).toBeGreaterThan(migration);
+  expect(steps[deploy].env.RELEASE_BASE).toContain("steps.base.outputs.snapshot");
+  expect(post).toBe(deploy+1);
+  expect(steps[post+1].run).toBe("npm run smoke -- "+mode);
+  expect(steps[post+1].env).not.toHaveProperty("CLOUDFLARE_API_TOKEN");
+  for(const i of [post,post+2]){
+    expect(steps[i].env.RELEASE_VERSION).toContain("steps."+mode+"_deploy.outputs.version");
+    expect(steps[i].env.RELEASE_PHASE).toBe(i===post?"before-smoke":"after-smoke");
+    expect(steps[i].run).toContain("postflight");
+  }
+  expect(steps[post+2].env.RELEASE_PUBLIC).toContain("steps.public_state.outputs.snapshot");
+});
+it("requires one fresh staging receipt and stable identities through smoke",()=>{
+  const version=crypto.randomUUID(),next=crypto.randomUUID();
+  const record={type:"deploy",version:1,worker_name:worker,worker_name_overridden:false,version_id:next};
+  const line=JSON.stringify(record);
+  expect(deploymentReceipt(line,version,stagingTarget)).toBe(next);
+  for(const bad of ["",line.replace("{",'{"version_id":"bad",'),line+"\n"+line,"{}",line.replace(next,version),line.replace(next,"invalid"),line.replace(worker,prod.worker)])
+    expect(()=>deploymentReceipt(bad,version,stagingTarget)).toThrow();
+  const old={version,user:"a".repeat(32),kdf:"b".repeat(32)};
+  const current={...old,version:next};
+  continuity(old,current,next,true);
+  for(const change of [{version:crypto.randomUUID()},{kdf:""},{kdf:"a".repeat(32)},{user:"c".repeat(32)}]){
+    expect(()=>continuity(old,{...current,...change},next,true)).toThrow();
+    expect(()=>continuity(current,{...current,...change},next,false)).toThrow();
+  }
+});
+it.each(["missing","same","empty","foreign","storage","duplicate","unexpected","transfer","state","lost","rename","deletion","split","disagree"])("rejects %s in provider evidence",async fault=>{
+  const {data,get}=inventory(true);
+  const rows=data["/workers/durable_objects/namespaces"],bindings=data[script+"/settings"].bindings;
+  const versions=data[script+"/deployments"].deployments[0].versions;
+  switch(fault){
+    case "missing": rows.shift();break;
+    case "same": rows[1].id=rows[0].id;break;
+    case "empty": rows[1].id="";break;
+    case "foreign": rows[0].script=prod.worker;break;
+    case "storage": rows[0].use_sqlite=false;break;
+    case "duplicate": bindings.push(bindings[0]);break;
+    case "unexpected": bindings.push({name:"QUEUE",type:"queue"});break;
+    case "transfer": rows[0].transferFrom="other";break;
+    case "state": rows[0].state="expecting-transfer";break;
+    case "lost": delete rows[0].id;break;
+    case "rename": rows[1].class="Other";break;
+    case "deletion": rows[1].deleted=true;break;
+    case "split": versions.push(versions[0]);break;
+    case "disagree": bindings.find((b:any)=>b.name==="USER_STATE").namespace_id=rows[1].id;
+  }
+  await expect(inspect(get,"private","none")).rejects.toThrow();
+});
+it.each([{state:"expecting-transfer"},{transferFrom:"another"},{state:"unknown"},{storage:"kv"},
+  {deleted:true},{renamedFrom:"other"}])("refuses unsafe class declarations %j",async change=>{
+  vi.stubEnv("STOCKROOM_WORKERS_DEV_SUBDOMAIN","foodninja2069");
+  const ctx={buildContext:{mode:"production-private",isPreview:false}};
+  const {config:{worker:w}}=await loadAndParseConfig(resolve("cloudflare.config.ts"),ctx.buildContext);
+  for(const cls of ["PasswordKdf","UserState"]){
+    const changed={...w,exports:{...w?.exports,[cls]:{...w?.exports?.[cls],...change}}};
+    expect(()=>validateOutput(ctx,changed,prod)).toThrow();
+  }
+});
+it.each(["ok","approval","dirty","manifest","drift","receipt","public","replaced","namespace","late"])("private upgrade stops safely on %s",async fault=>{
+  const version=crypto.randomUUID(),user="1".repeat(32),sha="a".repeat(40);
+  const old={version,user,kdf:"legacy"},next={version:crypto.randomUUID(),user,kdf:"2".repeat(32)};
+  const e={REVIEWED_SHA:sha,PRODUCTION_PRIVATE_VERSION:version,PRODUCTION_USER_STATE_ID:user,
+    APPROVE_PRIVATE_UPGRADE:fault==="approval"?"":prod.worker+"@"+sha+"@"+version};
+  let reads=0,probes=0;
+  const upload=vi.fn(()=>fault==="receipt"?"":JSON.stringify({type:"deploy",version:1,worker_name:prod.worker,
+    worker_name_overridden:false,version_id:next.version}));
+  const op={
+    upload,source(){if(fault==="dirty")throw Error()},manifest(){if(fault==="manifest")throw Error()},
+    build:async()=>{},
+    denial:async()=>{probes++;if(fault==="public" || fault==="late" && probes===3)throw Error()},
+    inspect:async(legacy:boolean)=>{
+      reads++;
+      if(fault==="drift" && reads===2)return next;
+      if(!legacy && fault==="namespace")return {...next,user:"3".repeat(32)};
+      if(fault==="replaced" && reads===4)return {...next,version:crypto.randomUUID()};
+      return legacy?old:next;
+    },
+  };
+  if(fault==="ok")expect(await upgrade(e,op)).toEqual(next);
+  else await expect(upgrade(e,op)).rejects.toThrow();
+  expect(upload).toHaveBeenCalledTimes(["ok","receipt","late","replaced","namespace"].includes(fault)?1:0);
+});
+it("requires explicit external Cloudflare denial, never a network failure",async()=>{
+  const headers={"cf-ray":"test",server:"cloudflare"};
+  await denied(async()=>new Response(null,{status:404,headers}));
+  for(const status of [200,301,500])await expect(denied(async()=>new Response(null,{status,headers}))).rejects.toThrow();
+  await expect(denied(async()=>new Response(null,{status:404}))).rejects.toThrow();
+  await expect(denied(async()=>{throw Error()})).rejects.toThrow();
+});
+
+it.each([{namespace_id:undefined},{namespace_id:""},{namespace_id:"5".repeat(32)},{script_name:prod.worker},
+  {class_name:"PasswordKdf"},{state:"unknown"},{transferFrom:"Other"}])("requires authoritative active version evidence %j",async change=>{
+  const {data,get}=inventory(true);
+  const version=data[script+"/deployments"].deployments[0].versions[0].version_id;
+  const metadata=data[script+"/versions/"+version].resources.bindings;
+  Object.assign(metadata.find((b:any)=>b.name==="USER_STATE"),change);
+  await expect(inspect(get,"private","none")).rejects.toThrow();
 });

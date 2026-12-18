@@ -3,7 +3,7 @@ import {resolve} from "node:path";
 import {createInterface} from "node:readline/promises";
 import {verificationToken} from "../src/auth/staging-mail.ts";
 import {accountReader,check,inspect,stagingTarget,type Target} from "./staging-guard.ts";
-import {extractCookies,mintReadOnlySmokeToken,privateManagerLogin,type SmokeFetch} from "./smoke-auth.ts";
+import {extractCookies,mintReadOnlySmokeToken,privateManagerSession,type SmokeFetch} from "./smoke-auth.ts";
 import {readMcpResponse} from "./mcp-release-checks.ts";
 import {mcpRequest} from "./smoke.ts";
 
@@ -70,7 +70,7 @@ export async function onboard(action:string,e:NodeJS.ProcessEnv,send:SmokeFetch,
   }
   if(action!=="identify" || org) check(org && /^[\w-]{1,100}$/.test(org));
   const login={origin,email,password,organizationId:org,fetchFn:send};
-  const token=reader ? (await mintReadOnlySmokeToken(login)).accessToken : await privateManagerLogin(login,mode);
+  const {accessToken:token,identity}=reader ? await mintReadOnlySmokeToken(login) : await privateManagerSession(login,mode);
   async function tool(name:string,args:Record<string,unknown>={}) {
     const response=await mcpRequest(origin+"/mcp","tools/call",{name,arguments:args},token,send);
     check(response.ok);
@@ -79,7 +79,8 @@ export async function onboard(action:string,e:NodeJS.ProcessEnv,send:SmokeFetch,
     return payload.result.structuredContent;
   }
   const id=await tool("who_am_i");
-  check(id.organizationName===company && id.email===email && id.role===(reader?"member":"admin") &&
+  check(identity.userId && id.userId===identity.userId && id.organizationId===identity.organizationId &&
+    id.organizationName===company && id.email===email && id.role===(reader?"member":"admin") &&
     /^[\w-]{1,100}$/.test(id.organizationId));
   if(action==="identify"){
     check(!org || id.organizationId===org);

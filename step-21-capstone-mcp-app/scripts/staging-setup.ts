@@ -8,7 +8,7 @@ import {withDirectPgClient} from "../src/db/client.ts";
 import {mailConfig} from "../src/auth/staging-mail.ts";
 import {hasTestBranchMarker} from "../test/neon-guard.ts";
 import {resolveMigrationTarget,executeGuardedMigrations} from "./db-migrate.ts";
-import {accountReader,check,inspect,stagingTarget,type Target} from "./staging-guard.ts";
+import {checkObjectBindings,accountReader,check,inspect,stagingTarget,type Target} from "./staging-guard.ts";
 
 export async function privateConfig(t:Target=stagingTarget) {
   const {worker,d1,hd,runtimeKeys,origin:stagingOrigin}=t;
@@ -17,7 +17,10 @@ export async function privateConfig(t:Target=stagingTarget) {
   });
   check(w?.name===worker && w.workersDev===false && w.previewUrls===false &&
     !w.domains?.length && !w.triggers?.length);
+  checkObjectBindings(w);
   const b=w.env;
+  check(b && Object.keys(b).length===9 && Object.keys(w.exports??{}).length===2 &&
+    b.QUEUE_NAME_PREFIX?.type==="text" && b.QUEUE_NAME_PREFIX.value===worker);
   check(b?.AUTH_DB?.type==="d1" && b.AUTH_DB.id===d1 &&
     b.HYPERDRIVE?.type==="hyperdrive" && b.HYPERDRIVE.id===hd &&
     b.BETTER_AUTH_URL?.type==="text" && b.BETTER_AUTH_URL.value===stagingOrigin &&
@@ -26,14 +29,16 @@ export async function privateConfig(t:Target=stagingTarget) {
 
 export function validateOutput(context:any,w:any,t:Target=stagingTarget) {
   const {worker,d1,hd,runtimeKeys,origin:stagingOrigin}=t;
+  checkObjectBindings(w);
   check(context.buildContext.mode===t.mode+"-private" && context.buildContext.isPreview===false);
   check(w.name===worker && w.workersDev===false && w.previewUrls===false &&
     w.triggers.length===0 && !w.domains?.length && !w.routes?.length &&
     w.observability.logs.enabled===false && w.observability.traces.enabled===false &&
-    Object.keys(w.exports).join()==="UserState" && w.env.AUTH_DB.id===d1 &&
+    Object.keys(w.exports).length===2 && w.env.AUTH_DB.type==="d1" && w.env.AUTH_DB.id===d1 &&
+    w.env.HYPERDRIVE.type==="hyperdrive" && w.env.BETTER_AUTH_URL.type==="text" && w.env.QUEUE_NAME_PREFIX.type==="text" &&
     w.env.HYPERDRIVE.id===hd && w.env.BETTER_AUTH_URL.value===stagingOrigin &&
     w.env.QUEUE_NAME_PREFIX.value===worker && w.env.USER_STATE.worker===worker &&
-    Object.keys(w.env).length===8 && runtimeKeys.every(k=>w.env[k].type==="secret"));
+    Object.keys(w.env).length===9 && runtimeKeys.every(k=>w.env[k].type==="secret"));
 }
 
 export function initialSecrets(raw?:string,t:Target=stagingTarget) {

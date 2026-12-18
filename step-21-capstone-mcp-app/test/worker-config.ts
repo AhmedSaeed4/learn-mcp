@@ -1,3 +1,4 @@
+import {checkObjectBindings} from "../scripts/staging-guard.ts";
 import { loadAndParseConfig, type ParsedWorkerConfig } from "@cloudflare/config";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
@@ -15,6 +16,7 @@ export async function loadWorkerConfigProjection(mode?: string) {
 
 /** Project deployable declarations without copying binding values into the test Worker. */
 function projectWorkerConfig(worker: ParsedWorkerConfig, root: string) {
+  checkObjectBindings(worker);
   const bindings = Object.fromEntries(
     Object.entries(worker.env ?? {}).flatMap(([name, binding]) => {
       if (!binding || name === "BETTER_AUTH_URL") return [];

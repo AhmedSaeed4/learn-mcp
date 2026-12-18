@@ -1,8 +1,8 @@
-import {productionBase,productionReceipt} from "./production-release.ts";
+import {before,pinned,deploymentReceipt} from "./production-release.ts";
 import {tmpdir} from "node:os";
 import {appendFileSync,mkdtempSync,readFileSync,rmSync} from "node:fs";
 import {productionTarget,stagingTarget,check} from "./staging-guard.ts";
-import {accountReader,installed} from "./staging-guard.ts";
+import {checkObjectBindings,continuity} from "./staging-guard.ts";
 import { loadAndParseConfig, type ParsedWorkerConfig } from "@cloudflare/config";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -109,9 +109,11 @@ if (import.meta.main) {
   const args = deploymentArgs(process.argv.slice(2), process.env);
   const mode = process.argv[2] as "staging" | "production";
   await assertDeployableConfig(mode);
-  if (mode === "staging") await installed(accountReader(process.env));
-  else check(await productionBase(process.env)===process.env.PRODUCTION_CHECKED_VERSION);
   validateReleaseOutput(mode);
+  const target=mode==="production"?productionTarget:stagingTarget;
+  const old=pinned(process.env);
+  if(mode==="production") check(old.version===process.env.PRODUCTION_CHECKED_VERSION);
+  continuity(old,await before(process.env,target),old.version,false);
 
   const { BOOTSTRAP_AUTH, BOOTSTRAP_HMAC, ...childEnv } = process.env;
   const deploy = (env:NodeJS.ProcessEnv) => withBootstrapFile(process.env, (extra) =>
@@ -119,9 +121,7 @@ if (import.meta.main) {
       stdio: "inherit", env,
     }),
   );
-  if (mode==="staging") {
-    process.exitCode=deploy(childEnv).status ?? 1;
-  } else {
+  {
     const output=process.env.GITHUB_OUTPUT;
     check(output);
     const directory=mkdtempSync(resolve(tmpdir(),"step21-deploy-"));
@@ -130,7 +130,7 @@ if (import.meta.main) {
       const result=deploy({...childEnv,GITHUB_OUTPUT:undefined,
         WRANGLER_OUTPUT_FILE_DIRECTORY:undefined,WRANGLER_OUTPUT_FILE_PATH:receipt});
       check(!result.error && result.status===0);
-      const version=productionReceipt(readFileSync(receipt,"utf8"),process.env.PRODUCTION_CHECKED_VERSION);
+      const version=deploymentReceipt(readFileSync(receipt,"utf8"),old.version,target);
       appendFileSync(output,"version="+version+"\n");
     } finally {
       rmSync(directory,{recursive:true,force:true});
@@ -143,6 +143,7 @@ export function validateReleaseOutput(mode:"production"|"staging") {
   const read=(p:string)=>JSON.parse(readFileSync(resolve(".cloudflare/output/v1",p),"utf8"));
   const ctx=read("config.json").buildContext;
   const w=read("workers/default/worker.config.json");
+  checkObjectBindings(w);
   check(ctx.mode===mode && ctx.isPreview===false && w.name===target.worker &&
     w.workersDev===true && w.previewUrls===false && !w.domains?.length && !w.routes?.length &&
     w.env.AUTH_DB.id===target.d1 && w.env.HYPERDRIVE.id===target.hd &&

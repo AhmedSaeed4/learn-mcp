@@ -1,3 +1,4 @@
+import { passwordHooks } from "./password-rpc";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { cimd } from "@better-auth/cimd";
 import { mcp } from "@better-auth/mcp";
@@ -882,6 +883,7 @@ export function createAuth(
       },
     },
     emailAndPassword: {
+      password: passwordHooks(env),
       enabled: true,
       requireEmailVerification: false,
     },
