@@ -281,6 +281,7 @@ jobs:
           OWNER_DATABASE_URL: ${{ secrets.PRODUCTION_OWNER_DATABASE_URL }}
         run: node scripts/production-release.ts
       - name: Authenticate pinned Staff reader before production migrations
+        timeout-minutes: 5
         env:
           PRODUCTION_BASE_STATE: ${{ vars.PRODUCTION_BASE_STATE }}
           PRODUCTION_PRIVATE_VERSION: ${{ vars.PRODUCTION_PRIVATE_VERSION }}

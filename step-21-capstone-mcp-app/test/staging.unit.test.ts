@@ -1,3 +1,4 @@
+import {spawnSync} from "node:child_process";
 import {readFileSync} from "node:fs";
 import {parse as parseYaml} from "yaml";
 import {deploymentReceipt} from "../scripts/production-release.ts";
@@ -498,3 +499,32 @@ it.each([{namespace_id:undefined},{namespace_id:""},{namespace_id:"5".repeat(32)
   Object.assign(metadata.find((b:any)=>b.name==="USER_STATE"),change);
   await expect(inspect(get,"private","none")).rejects.toThrow();
 });
+
+it.each(["success","authentication failure","close failure"])(
+  "finishes the private CLI with a lingering handle after %s", phase=>{
+    const result=spawnSync(process.execPath,["--input-type=module","-e",`
+      import {runOperatorCli,withOperatorRelay} from "./scripts/staging-onboard.ts";
+      const phase=${JSON.stringify(phase)};
+      // Model a remote binding that keeps the event loop alive after Vite closes.
+      setInterval(()=>{},60000);
+      const server={
+        async listen(){},
+        async close(){
+          await new Promise(resolve=>setTimeout(resolve,20));
+          console.log("relay closed");
+          if(phase==="close failure") throw Error("sensitive detail");
+        }
+      };
+      await runOperatorCli(withOperatorRelay(server,async()=>{
+        if(phase==="authentication failure") throw Error("sensitive detail");
+      }),"production");
+    `],{encoding:"utf8",timeout:5000});
+    expect(result.error).toBeUndefined();
+    expect(result.signal).toBeNull();
+    expect(result.status).toBe(phase==="success"?0:1);
+    expect(result.stdout.trim().split(/\r?\n/)).toEqual(phase==="success"
+      ?["relay closed","Private check complete."]:["relay closed"]);
+    expect(result.stderr).not.toContain("sensitive detail");
+    if(phase!=="success") expect(result.stderr).toContain("Private production step stopped");
+  },10000,
+);

@@ -195,7 +195,25 @@ export async function withOperatorRelay(
     await server.close();
   }
 }
-if(import.meta.main) main().then(()=>console.log("Private step passed."),()=>{
-  console.error("Private step stopped. Inspect state before retrying.");
-  process.exitCode=1;
-});
+// The remote bindings plugin can keep Node alive even after server.close().
+// Only the CLI owns process termination. Always wait for the action and cleanup.
+export async function runOperatorCli(action:Promise<void>, mode:"staging"|"production"):Promise<never>{
+  const production=mode==="production";
+  try {
+    await action;
+    if(process.exitCode) throw Error("Operator failed");
+    await new Promise<void>((resolve,reject)=>process.stdout.write(
+      production?"Private check complete.\n":"Private step passed.\n",
+      error=>error?reject(error):resolve(),
+    ));
+  } catch {
+    const message=production?"Private production step stopped. Inspect state before retrying.":
+      "Private step stopped. Inspect state before retrying.";
+    process.exitCode=1;
+    await new Promise<void>(resolve=>process.stderr.write(message+"\n",()=>resolve()));
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
+if(import.meta.main) await runOperatorCli(main(),"staging");
