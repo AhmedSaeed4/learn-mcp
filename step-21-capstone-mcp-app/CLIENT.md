@@ -1,6 +1,6 @@
-# Stockroom Inventory | Pilot proposal for a Lahore distributor
+# Stockroom Inventory | International pilot and implementation proposal
 
-**Discovery basis.** Hassan Malik is a fictional operations manager in a simulated interview. The figures below are estimates from that exercise and proposed service terms. The staging demonstration used synthetic stock. No business or classmate has approved the price or completed the five acceptance tasks.
+**Lahore case study.** Hassan Malik is a fictional operations manager in a simulated interview. The figures below are estimates from that exercise and proposed service terms. The staging demonstration used synthetic stock. No business or classmate has approved the price or completed the five acceptance tasks.
 
 ## 1. The problem and the proposed trial
 
@@ -12,24 +12,28 @@ The simulated team described 60–90 daily movements, 30–40 purchase orders a 
 
 **Rollout.** The proposed full scope covers two warehouses, up to **10 named users** across both warehouses, approximately 350 products and 24 suppliers. The discovery exercise requested a working version within six to eight weeks of agreeing scope. Confirm that schedule after reviewing the spreadsheets. Selling prices stay in the sales system. Supplier orders are sent manually. Automatic sales sync, WhatsApp alerts, recurring price imports and custom integrations are outside this offer.
 
-## 2. Founding client pricing
+## 2. International service pricing (USD)
 
-| Stage | Amount in PKR | What the company receives |
-| --- | ---: | --- |
-| Demonstration | Free | A walkthrough with sample stock and purchase orders |
-| 30-day pilot | 40,000 | Up to 3 users at one warehouse, guided onboarding, sample data cleanup, training and support |
-| One-time implementation | 130,000 total | Up to 10 users across two warehouses, opening data import, permissions, training and handover |
-| Monthly service after rollout | 35,000 per company | Hosting oversight, maintenance and basic support for both warehouses |
+The first three companies can choose the founding-client offer. Both prices cover the same work.
 
-**Who counts as a user?** Each person with an individual login counts once, including owners, managers and staff. The 10 rollout places include anyone continuing from the pilot. These limits apply to the company regardless of how many people sign in at the same time.
+| Stage | Founding client | Standard | What your team receives |
+| --- | ---: | ---: | --- |
+| Demonstration | Free | Free | Walk through a stock shortage, a transfer and a purchase order using sample data. |
+| 30-day pilot | **$500** | $750 | One warehouse, up to 3 named users and 50 products. We clean up the sample spreadsheet, check opening counts, train the team and review results on day 30. |
+| Full implementation | **$2,000 total** | $3,000 total | Two warehouses, up to 10 named users in total, approximately 350 products and 24 suppliers. We import opening balances, set permissions, train the team and hand over the operating guide. |
+| Managed service per company | **$199/month** | $299/month | Hosting oversight, maintenance and basic support for both warehouses after rollout. |
 
-**The full pilot fee counts toward implementation.** A company that continues pays PKR 90,000 more at rollout. A company that stops after the pilot pays only PKR 40,000. Implementation plus 12 months of service totals **PKR 550,000**. There is no additional monthly charge during the pilot. Billing is handled outside the app.
+**What you pay.** If you stop after the pilot, you pay only the pilot fee. If you continue, we credit the full pilot fee toward implementation. That leaves **$1,500** due at rollout for founding clients or **$2,250** at standard rates. Monthly billing begins after rollout. We invoice separately from the app.
 
-These introductory terms are proposed for the first two or three clients. Review the implementation fee after those deployments. Confirm cleanup scope and support hours in writing before starting. The proposed support window is Monday through Saturday with a reply within one working day.
+**Implementation plus 12 months of service** costs **$4,388** for founding clients or **$6,588** at standard rates. Founding clients save **$2,200** over that period. We agree on renewal terms in writing before the pilot starts.
 
-The simulated buyer suggested PKR 10,000–15,000 a month. The proposed managed service exceeds that budget. Before expanding, compare hours saved, urgent delivery costs and delayed orders against the monthly fee. The trial should establish whether the service is worth that price.
+**Who counts as a user?** Each employee or owner with an individual login counts once. The 10 rollout places include the pilot team, even if they sign in at different times.
 
-**Illustrative monthly hosting budget.** Allow USD 5 for the [Cloudflare Workers paid account minimum](https://developers.cloudflare.com/workers/platform/pricing/) and USD 10.95 for [Neon Launch](https://neon.com/pricing) at 100 compute-unit hours × USD 0.106 plus 1 GB-month × USD 0.35. That totals **USD 15.95**, or **PKR 4,466** at an assumed PKR 280 per dollar. This example allocates the full account minimum to one company. It leaves PKR 30,534 of the monthly fee for support, maintenance, email, backups, taxes, usage above included allowances and margin. Actual costs depend on usage and exchange rates. Check both before quoting.
+**Scope and support.** We agree on spreadsheet cleanup, support hours and the time zone in writing before work begins. The proposed support window is Monday through Saturday, with a reply within one working day.
+
+**Currency and fit.** We quote service fees in US dollars. The current inventory screens, supplier prices and approval limits use Pakistani rupees (PKR). If your team needs another operating currency or different approval rules, we review that scope before the pilot and quote any changes separately.
+
+**How to decide on rollout.** Compare the value of staff time saved, avoided rush deliveries and fewer delayed orders with the monthly fee. The simulated Lahore buyer budgeted PKR 10,000–15,000 a month, below this offer. The international rates still need validation with paying customers.
 
 ## 3. Onboarding, Data Cleanup, Training & Data Return
 

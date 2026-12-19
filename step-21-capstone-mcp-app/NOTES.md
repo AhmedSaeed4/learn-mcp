@@ -1,16 +1,16 @@
-https://learn-mcp-step-21-staging.foodninja2069.workers.dev/mcp
+https://learn-mcp-step-21.foodninja2069.workers.dev/mcp
 
 # Step 21 | Stockroom Inventory
 
-**Live staging** · [GitHub Actions for 1cc7efc](https://github.com/AhmedSaeed4/learn-mcp/actions/runs/49795676298) · [Pilot proposal](CLIENT.md) · [Security](SECURITY.md) · [Release guide](RELEASE.md) · [Architecture](ARCHITECTURE.md)
+**Live in production** · [Verified release 78fb5b9](https://github.com/AhmedSaeed4/learn-mcp/actions/runs/50394041549) · [Pilot proposal](CLIENT.md) · [Security](SECURITY.md) · [Release guide](RELEASE.md) · [Architecture](ARCHITECTURE.md)
 
-**Production** is planned at `https://learn-mcp-step-21.foodninja2069.workers.dev/mcp`. The staging checks below do not establish production readiness. Production onboarding still needs a verified email delivery path and its own authenticated checks.
+A Manager signed in and opened Stockroom in both Claude and ChatGPT on production. The production test warehouse had no stock lines. The screenshots and three-minute demo use a separate staging environment with sample inventory.
 
 Stockroom helps a distributor decide whether to move stock, wait for a delivery or buy more. It runs inside Claude and ChatGPT. A warehouse can have zero bags available even when ten are on the road. The dashboard keeps those quantities separate.
 
 ## Staging evidence
 
-The manager reviewed synthetic inventory across Lahore North, Lahore South and a separate test warehouse on 16 December 2026. Both clients showed **PKR 743,612** in stock and **32 of 39 stock lines healthy (82%)**. Seven lines were at or below minimum, including one at zero. Each stock line represents one product at one warehouse.
+On [staging build 1cc7efc](https://github.com/AhmedSaeed4/learn-mcp/actions/runs/49795676298), the manager reviewed synthetic inventory across Lahore North, Lahore South and a separate test warehouse on 16 December 2026. Both clients showed **PKR 743,612** in stock and **32 of 39 stock lines healthy (82%)**. Seven lines were at or below minimum, including one at zero. Each stock line represents one product at one warehouse.
 
 | Screen | Claude | ChatGPT |
 | --- | --- | --- |
@@ -28,11 +28,15 @@ The two order cards show different stages. **PO-B0741C43** is waiting for approv
 2. **Warehouse access:** Permanent or temporary grants (`warehouse_access`: 24h default, max 7 days, explicit write flag) bound to the caller's live `membershipId`.
 3. **Approval & price privacy:** Server-side guard (`src/access/rules.ts` / `guard.ts`) rechecks authority **after** sealed HMAC confirmation (`UserState` DO single-use nonces). Purchase prices stay hidden from Staff in tools, widgets, text replies, logs, and errors.
 
+**Sign-in on Cloudflare Workers Free.** Password hashing and verification could exceed the CPU budget of an HTTP request. Stockroom keeps Better Auth, OAuth 2.1 and the existing D1 account records. [Better Auth’s password hooks](src/auth/password-rpc.ts) send the computation to one of two private [PasswordKdf Durable Objects](src/durable-objects/password-kdf.ts). Each handles one operation at a time and stores no credentials. If both are busy or the 1.5-second deadline expires, sign-in returns a temporary error. A timed-out operation keeps its slot until it finishes.
+
 ```mermaid
 flowchart LR
   Clients["Claude web / Desktop / ChatGPT<br/>(MCP + 4 ui:// Widgets)"]
   Worker["Cloudflare Worker<br/>learn-mcp-step-21(-staging)<br/>/mcp + OAuth 2.1 + Audit"]
   D1["Cloudflare D1<br/>Better Auth + Orgs"]
+  KDF["PasswordKdf<br/>Two private Durable Objects"]
+  State["UserState<br/>Confirmations and quotas"]
   HD["Hyperdrive (1 per env)<br/>Caching OFF"]
   Neon["Neon stockroom-part-4<br/>Shared Tables + Forced RLS (0001-0008)"]
   Queue["Cloudflare Queues<br/>csv-imports + DLQ"]
@@ -40,6 +44,8 @@ flowchart LR
 
   Clients -->|"Bearer JWT + HMAC confirmation"| Worker
   Worker -->|"Verify org & role"| D1
+  Worker -->|"Hash or verify a password"| KDF
+  Worker -->|"Check confirmation and quota"| State
   Worker -->|"withTenantDb + warehouse_access"| HD --> Neon
   Worker -->|"25-row batches (no raw CSV)"| Queue -->|"Recheck access + SAVEPOINT"| Neon
   Worker -->|"Wait/signal PO & Transfers"| WF -->|"Reconcile deadline/status"| Neon
@@ -54,7 +60,7 @@ Two features address the time it takes to import stock and the delay between dis
 1. **Background work — Cloudflare Queues (`csv-imports` + DLQ):** Onboarding ~350 products/opening counts via `preview_inventory_csv` -> explicit confirmation -> `start_inventory_csv_import` -> `get_import_status`. Prevents timeouts, rejects duplicate/existing/previously-zeroed balances, keeps supplier prices Manager-only, and re-verifies live membership per 25-row batch.
 2. **Multi-step durable waiting — Cloudflare Workflows (`StockroomLifecycleWorkflow` + `get_workflow_status`):** Tracks POs (`> PKR 50,000` Manager limit, due dates), stock corrections (`<= 10 units AND <= PKR 10,000` Supervisor limit using live active price, missing active prices escalate to a manager), and inter-warehouse transfers (**6:00 PM `Asia/Karachi` next working day**, Mon–Sat excluding configured holidays unless a later date is agreed). Distinguishes missing, partial, and disputed receipts without auto-approving or mutating stock on timeout.
 
-Live tools cover stock queries without static Resources or reusable Prompts. SSO awaits a corporate identity provider. Shared RLS covers the pilot without dedicated databases. Exact SKU lookup suffices without pgvector. KV caching risks stale stock. No company playbooks require Skills. Reorders fit one form, so the Durable Object only handles confirmations and quotas. Import status covers progress without Tasks. Polling covers reminders without Events. The service is invoiced outside the app. Directory publication awaits acceptance.
+Live tools cover stock queries without static Resources or reusable Prompts. SSO awaits a corporate identity provider. Shared RLS covers the pilot without dedicated databases. Exact SKU lookup suffices without pgvector. KV caching risks stale stock. No company playbooks require Skills. Reorders fit one form. The tenant-scoped `UserState` Durable Object handles confirmations and quotas separately from password checks. Import status covers progress without Tasks. Polling covers reminders without Events. The service is invoiced outside the app. Directory publication awaits acceptance.
 
 Use the numbered paper voucher as idempotencyKey. A manager checks the original and confirms authorizeOnly=true. Within 24 hours a different warehouse writer confirms identical details with authorizeOnly=false. Only supervisors or managers record receipts. Staff may dispatch. Use request_stock_correction for adjustments or losses. Paper review adds a second person and cannot detect collusion. No sales system is connected.
 
@@ -77,7 +83,9 @@ npm run test:tenancy-unit
 
 For local development, use the example configuration and the development database only. Run `npm run dev` and connect an MCP client to `http://localhost:8787/mcp`. For integration tests, follow [the release guide](RELEASE.md) to configure the separate Neon test branch and marker before running `npm test`. The test branch holds synthetic fixtures. Staging and production have separate D1 databases, Hyperdrives, queues and workflows.
 
-For a staging walkthrough, add the live URL above as a remote connector, sign in with a verified account and select the assigned company. Ask “What needs my attention across my warehouses today?” Use a manager account to see valuation. If a client cannot render the screen, ask for the same records in text and request the next page when indicated.
+**Connect to production.** In Claude or ChatGPT, add the MCP URL on the first line as a remote connector. Choose OAuth, sign in with a verified Stockroom account and select your assigned company. Ask “What needs my attention across my warehouses today? Show the dashboard and low-stock table without changing anything.” A manager can see stock valuation. If the client cannot display a widget, ask for the same records in text.
+
+**Run the sample demo.** Create a separate connector for `https://learn-mcp-step-21-staging.foodninja2069.workers.dev/mcp` and sign in with a staging manager account. Use this connector for the [three-minute demo](#7-three-minute-demo-script).
 
 ## 4. Permissions, Known Limits, Outages & Data Export
 
@@ -92,9 +100,16 @@ For a staging walkthrough, add the live URL above as a remote connector, sign in
 
 The pilot includes up to **3 named users** at one warehouse. Full implementation includes up to **10 named users** in total across both warehouses. These are commercial terms managed during onboarding. The app does not automatically enforce these limits.
 
-The initial demonstration is free. The **PKR 40,000** 30-day pilot is fully credited against **PKR 130,000** implementation. A continuing client pays **PKR 90,000** at conversion and **PKR 35,000 per company per month** after rollout. The [client proposal](CLIENT.md) sets out the included training, support, pilot boundaries and budget gap.
+The [international proposal](CLIENT.md#2-international-service-pricing-usd) starts with a free demonstration. The first three companies qualify for founding-client pricing. Both offers cover the same 30-day pilot with up to 50 products. We credit the full pilot fee toward implementation and start monthly billing after rollout. All fees are in USD. Inventory values and approval thresholds remain in PKR.
 
-**Illustrative monthly hosting budget.** Allow USD 5 for the [Cloudflare Workers paid account minimum](https://developers.cloudflare.com/workers/platform/pricing/) and USD 10.95 for [Neon Launch](https://neon.com/pricing) at 100 compute-unit hours × USD 0.106 plus 1 GB-month × USD 0.35. That totals **USD 15.95**, or **PKR 4,466** at an assumed PKR 280 per dollar. This example allocates the full account minimum to one company. It leaves PKR 30,534 of the monthly fee for support, maintenance, email, backups, taxes, usage above included allowances and margin. Actual costs depend on usage and exchange rates. Check both before quoting.
+| Offer | Pilot | Implementation including pilot | Due at rollout | Monthly per company | Implementation + 12 months |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Founding client | $500 | $2,000 | $1,500 | $199 | **$4,388** |
+| Standard | $750 | $3,000 | $2,250 | $299 | **$6,588** |
+
+**Pricing assumptions.** Budget 10 hours for the pilot and 40 hours for implementation including the pilot. At that workload, the effective rate is $50 per hour for founding clients and $75 at standard pricing. Confirm the spreadsheet quality before quoting. For comparison, [inFlow](https://www.inflowinventory.com/software-pricing-inflow-2026) lists guided onboarding at $499, onboarding with training at $999 and implementation from $2,999. [Cin7 Core](https://www.cin7.com/pricing/) starts at $349 per month. These products differ in scope. The proposed fees need testing with international distributors.
+
+**Monthly cost example.** The [Cloudflare Workers paid plan](https://developers.cloudflare.com/workers/platform/pricing/) starts at $5. At [Neon Launch rates](https://neon.com/pricing), 100 compute-unit hours at $0.106 plus 1 GB-month at $0.35 cost $10.95. That gives a hosting estimate of **$15.95**. Budgeting two hours of support at $75 per hour leaves **$33.05** of the $199 founding fee or **$133.05** of the $299 standard fee for maintenance, email, backups, extra usage, taxes and margin. These are planning assumptions. Track actual usage and support time during the pilot.
 
 A 350-row import needs 14 batches of 25 rows. Budget for queue writes, reads, deletes and retries. Waiting for an approval inside a chat request would fail when the conversation ends. Workflows store that waiting state and chargeable work depends on steps, retries and storage. Measure actual usage against [Cloudflare Queues pricing](https://developers.cloudflare.com/queues/platform/pricing/) and [Workflows pricing](https://developers.cloudflare.com/workflows/reference/pricing/). Check Neon compute and storage alongside the time spent on support.
 
@@ -102,15 +117,18 @@ A 350-row import needs 14 batches of 25 rows. Budget for queue writes, reads, de
 
 | Check | Evidence |
 | --- | --- |
-| Staging release 1cc7efc | 173 Node and browser tests, 73 Workers tests and 23 isolated Neon tests passed. All 269 passed before deployment. |
-| Staging access | Health, login page, OAuth discovery, anonymous access challenge and authenticated read-only identity and warehouse checks passed. |
-| Manager walkthrough | Both clients rendered the four screens. Claude kept two different orders open. ChatGPT explained both pending corrections and both receipt discrepancies. |
-| Supplier message follow-up | The form showed an agreement warning before supplier selection. The local fix passed 174 unit and 73 Workers tests. It has not yet been verified on the hosted clients. |
-| Prompt coverage | The 25 evaluation cases cover 18 of 33 tools and all four screens. Schema validation passed. The [per-client evaluation matrix](evals/manual-results.md) remains separate from the combined walkthrough. |
+| Release `78fb5b9` | **346 tests passed** in the [release run](https://github.com/AhmedSaeed4/learn-mcp/actions/runs/50394041549). The 323 offline tests comprised 244 Node and browser tests and 79 Workers tests. Another 23 ran against an isolated Neon branch. |
+| Deployment and authentication | Staging and production passed. The private Staff check exited successfully before production migrations. GitHub verified the deployed version and both Durable Object namespaces before and after a fresh read-only OAuth check of `/mcp`. The public health endpoint returned 200 and an unauthenticated MCP request returned 401. |
+| Staging walkthrough | Both clients displayed the dashboard, stock table, reorder form and a purchase order. Claude displayed two separate orders. ChatGPT explained both pending corrections and both receipt discrepancies. |
+| Production walkthrough | In Claude and ChatGPT, a Manager opened the dashboard, warehouse stock table and reorder form for `WH-PROD-SMOKE`. Both dashboards showed one warehouse, zero stock lines and PKR 0. The forms reported no active suppliers. Purchase order cards were verified on staging. |
+| Supplier warning | The production walkthrough covered the empty catalog. Retesting the agreement warning with active suppliers and no selection remains pending. |
+| Prompt coverage | All 25 case definitions passed schema validation. They cover 18 of 33 tools and all four screens. The combined walkthroughs did not test each prompt individually. The [per-client evaluation matrix](evals/manual-results.md) remains pending. |
 
 CI obtains a fresh, short-lived read-only token for each environment's checks. Production has a separate approval gate.
 
 ## 7. Three-minute demo script
+
+Use **staging** with the synthetic Lahore inventory shown in the [screenshots](#staging-evidence). Keep the walkthrough read-only.
 
 | Time | What to show |
 | --- | --- |
@@ -121,7 +139,9 @@ CI obtains a fresh, short-lived read-only token for each environment's checks. P
 
 ## 8. First service to sell
 
-I would offer a Lahore grocery distributor a verified stock reconciliation for **PKR 150 per resolved discrepancy** as a separate trial offer. The result is a physical count matched to the records, a documented cause and a supervisor's sign-off. An unresolved case or a suggestion alone earns no fee. Agree a monthly cap first. This proposed rate sits inside the simulated buyer's PKR 100–200 range and is separate from the managed service.
+I would first offer small grocery distributors a **30-day inventory management pilot at $500 per successfully onboarded warehouse**. The pilot would cover up to 50 products and three users. The expected result would be a working inventory system with verified opening stock, configured user permissions, trained staff and a dashboard showing stock levels and shortages.
+
+At the end of the pilot, the client would review the results and decide whether to continue with full implementation. If they proceed, the entire $500 pilot fee would be credited toward the implementation cost. I would validate this pricing with potential clients before entering any agreement.
 
 ## Reflection
 
